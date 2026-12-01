@@ -43,6 +43,7 @@ export type BankCard = {
   id: string;
   participantId: string;
   personName: string;
+  personMobile?: string;
   last4: string;
   ifsc: string;
   bankName: string;

@@ -9,7 +9,7 @@ import { Mark, PageHeader, Pill } from "./ui";
 type Hit = {
   ok: true;
   people: Snippet[];
-  banks: { id: string; participantId: string; personName: string; last4: string; ifsc: string; bankName: string; holderName: string; status: PersonStatus }[];
+  banks: { id: string; participantId: string; personName: string; personMobile: string; last4: string; ifsc: string; bankName: string; holderName: string; status: PersonStatus }[];
   apps: { id: string; name: string; logo: string | null; bankName: string }[];
 };
 
@@ -155,6 +155,7 @@ export function HomeScreen() {
                 <span className="tabular-nums">{maskAccount(bankHit.last4)}</span>
               </span>
               <span className="mt-1 block text-sm text-muted">{bankHit.ifsc} · {bankHit.holderName}</span>
+              {bankHit.personMobile ? <span className="mt-1 block text-xs text-muted">Contact: {formatMobile(bankHit.personMobile)}</span> : null}
             </Link>
           ))}
           {hits?.apps.map((app) => (

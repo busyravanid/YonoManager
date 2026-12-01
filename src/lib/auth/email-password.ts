@@ -1,10 +1,6 @@
 /**
- * Local email/password sign-in (this app's Better Auth DB — not the broker).
- *
- * Off by default. To enable: set `emailAndPasswordEnabled` to `true` below,
- * then build sign-up / sign-in forms with `authClient.signUp.email` /
- * `authClient.signIn.email` from `@/lib/auth/client` (see the auth skill).
- *
- * Do NOT edit `server.ts` for this — that file is frozen pre-wired config.
+ * Local email/password sign-in for existing administrator-created accounts.
+ * Public sign-up is disabled in `server.ts`; account provisioning is controlled
+ * by the administrator and YONO_ADMIN_EMAILS bootstrap allowlist.
  */
 export const emailAndPasswordEnabled = true;

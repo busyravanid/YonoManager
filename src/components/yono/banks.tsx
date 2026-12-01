@@ -9,7 +9,7 @@ import { useYono } from "./store";
 import { Button, copyText, Empty, PageHeader, Pill, SkeletonStack, when } from "./ui";
 
 export function BanksScreen() {
-  const { refresh } = useYono();
+  const { me, refresh } = useYono();
   const [banks, setBanks] = useState<BankCard[] | null>(null);
   const [breakdown, setBreakdown] = useState<{ bankName: string; count: number }[]>([]);
   const [q, setQ] = useState("");
@@ -28,7 +28,7 @@ export function BanksScreen() {
     if (!needle) return banks;
     const digits = needle.replace(/\D/g, "");
     return banks.filter((bank) =>
-      [bank.personName, bank.bankName, bank.ifsc, bank.holderName, bank.last4].join(" ").toLowerCase().includes(needle)
+      [bank.personName, bank.personMobile ?? "", bank.bankName, bank.ifsc, bank.holderName, bank.last4].join(" ").toLowerCase().includes(needle)
       || (digits.length >= 4 && bank.last4 === digits.slice(-4)),
     );
   }, [banks, q]);
@@ -37,7 +37,7 @@ export function BanksScreen() {
 
   return (
     <div>
-      <PageHeader title="Bank accounts" subtitle="Masked by default. Copy reveals the full number and writes an audit line." />
+      <PageHeader title="Bank accounts" subtitle={me?.role === "admin" ? "Masked by default. Revealing a full number writes an audit line." : "Bank details are masked. Only the administrator can reveal or manage accounts."} />
       {breakdown.length ? (
         <div className="card mb-4 space-y-3 p-4">
           {breakdown.map((row) => (
@@ -64,8 +64,9 @@ export function BanksScreen() {
               </div>
               <p className="mt-2 text-xl tabular-nums">{maskAccount(bank.last4)}</p>
               <p className="mt-1 text-sm">{bank.holderName} · {bank.ifsc}</p>
+              {bank.personMobile ? <p className="mt-1 text-xs text-muted">Contact: {bank.personMobile}</p> : null}
               <p className="mt-1 text-xs text-muted">Added {when(bank.createdAt, true)}</p>
-              <div className="mt-3 flex flex-wrap gap-2">
+              {me?.role === "admin" ? <div className="mt-3 flex flex-wrap gap-2">
                 <Button variant="ghost" onClick={() => void copyText(bank.ifsc, "IFSC")}><Copy className="size-4" /> IFSC</Button>
                 <Button variant="ghost" onClick={() => {
                   void run<{ ok: true; accountNumber: string } | Err>({ type: "revealBank", id: bank.id }).then(async (res) => {
@@ -74,7 +75,7 @@ export function BanksScreen() {
                     void refresh();
                   });
                 }}><Eye className="size-4" /> Copy account</Button>
-              </div>
+              </div> : null}
             </article>
           ))}
         </div>

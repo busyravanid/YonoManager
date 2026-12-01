@@ -78,7 +78,7 @@ export function PersonScreen({ id }: { id: string }) {
       <section className="mb-6">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Bank accounts</h2>
-          <Button onClick={() => { setEditingBank(null); setBankOpen(true); }}>Add account</Button>
+          {admin ? <Button onClick={() => { setEditingBank(null); setBankOpen(true); }}>Add account</Button> : null}
         </div>
         {banks.length === 0 ? <Empty title="No account yet" body="Add the account they sent you. It is encrypted, and the full number stays hidden until you reveal it." /> : (
           <div className="grid gap-3">
@@ -96,7 +96,7 @@ export function PersonScreen({ id }: { id: string }) {
                 <p className="mt-2 text-sm">{bank.holderName}</p>
                 <p className="text-sm text-muted">{bank.ifsc}</p>
                 <p className="mt-2 text-xs text-muted">Added {when(bank.createdAt, true)} · Updated {when(bank.updatedAt, true)}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
+                {admin ? <div className="mt-3 flex flex-wrap gap-2">
                   <Button variant="ghost" onClick={() => void copyText(bank.ifsc, "IFSC")}><Copy className="size-4" /> IFSC</Button>
                   <Button variant="ghost" onClick={() => void copyText(bank.holderName, "Holder name")}><Copy className="size-4" /> Name</Button>
                   <Button variant="ghost" onClick={() => {
@@ -117,7 +117,7 @@ export function PersonScreen({ id }: { id: string }) {
                       void refresh();
                     });
                   }}>Delete</Button>
-                </div>
+                </div> : <p className="mt-3 text-xs text-muted">Only the administrator can manage or reveal bank details.</p>}
                 {bank.history.length ? (
                   <ul className="mt-3 space-y-1 text-xs text-muted">
                     {bank.history.map((item, index) => <li key={`${item.createdAt}-${index}`}>{when(item.createdAt, true)} · {item.detail}</li>)}

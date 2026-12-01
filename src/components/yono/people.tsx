@@ -16,6 +16,7 @@ type Directory = {
   createdAt: string;
   usedCount: number;
   pendingCount: number;
+  appNames: string[];
   banks: { id: string; last4: string; ifsc: string; bankName: string; holderName: string; status: PersonStatus }[];
 };
 
@@ -38,7 +39,7 @@ export function PeopleScreen() {
     if (!needle || !people) return people ?? [];
     const digits = needle.replace(/\D/g, "");
     return people.filter((person) => {
-      const blob = [person.fullName, person.mobile, ...person.banks.flatMap((b) => [b.bankName, b.ifsc, b.holderName, b.last4])]
+      const blob = [person.fullName, person.mobile, ...person.appNames, ...person.banks.flatMap((b) => [b.bankName, b.ifsc, b.holderName, b.last4])]
         .join(" ")
         .toLowerCase();
       return blob.includes(needle) || (digits.length >= 4 && person.banks.some((b) => b.last4 === digits.slice(-4)));
@@ -54,7 +55,7 @@ export function PeopleScreen() {
         subtitle={me.role === "admin" ? "Everyone on your desk." : "Only your own record is visible."}
         action={me.role === "admin" ? <Button onClick={() => setOpen(true)}>Add person</Button> : null}
       />
-      <input className="field mb-4" placeholder="Filter by name, mobile, bank, IFSC, last 4" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="field mb-4" placeholder="Filter by name, mobile, app/site, bank, IFSC, last 4" value={q} onChange={(e) => setQ(e.target.value)} />
       {!people ? <SkeletonStack /> : shown.length === 0 ? (
         <Empty title="No people yet" body="Add someone you currently track on WhatsApp. You can attach more than one bank account later." action={me.role === "admin" ? <Button onClick={() => setOpen(true)}>Add person</Button> : null} />
       ) : (
@@ -70,6 +71,7 @@ export function PeopleScreen() {
                     {!person.isAdult ? <Pill status="not_eligible">18+ missing</Pill> : null}
                   </span>
                   <span className="mt-1 block text-sm text-muted">{person.mobile ? formatMobile(person.mobile) : "No mobile"} · {person.usedCount} used · {person.pendingCount} pending</span>
+                  {person.appNames.length ? <span className="mt-1 block text-xs text-muted">Apps: {person.appNames.join(", ")}</span> : null}
                 </span>
               </span>
               {person.banks.length ? (
