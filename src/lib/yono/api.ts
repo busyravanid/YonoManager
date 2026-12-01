@@ -4,6 +4,7 @@ import type { Action } from "./types";
 
 const TYPES = new Set<Action["type"]>([
   "bootstrap",
+  "createManagedUser",
   "savePerson",
   "erasePerson",
   "setRole",
@@ -17,6 +18,7 @@ const TYPES = new Set<Action["type"]>([
   "listApps",
   "saveApp",
   "setUsage",
+  "setBankUsage",
   "sendNotification",
   "listNotifications",
   "markRead",

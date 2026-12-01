@@ -79,6 +79,26 @@ export function HomeScreen() {
 
   if (!me || !mine) return null;
 
+  if (me.role !== "admin") {
+    return (
+      <div>
+        <PageHeader title={`Welcome, ${me.fullName.split(" ")[0] || "User"}`} subtitle="Your account overview." />
+        <section className="card gold-line p-5">
+          <p className="text-sm text-muted">Your contact number</p>
+          <p className="mt-1 text-lg font-semibold">{me.mobile || "Not set"}</p>
+          <div className="my-5 h-px bg-line" />
+          <p className="text-sm text-muted">Bank accounts linked by Admin</p>
+          <p className="mt-1 text-5xl font-semibold tabular-nums">{mine.banks}</p>
+          <p className="mt-2 text-sm text-muted">You can view the account count only. Bank details and changes are managed by your Admin.</p>
+        </section>
+        <Link to="/alerts" className="card mt-4 flex items-center justify-between px-4 py-4">
+          <span><span className="block font-semibold">Notifications</span><span className="block text-sm text-muted">Messages from your Admin</span></span>
+          <span className="rounded-full bg-surface-2 px-3 py-1 text-sm font-semibold">{mine.unread} unread</span>
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div>
       <PageHeader
@@ -142,7 +162,16 @@ export function HomeScreen() {
               <Mark name={person.fullName} />
               <span className="min-w-0 flex-1">
                 <span className="block font-semibold">{person.fullName}</span>
-                <span className="block text-sm text-muted">{person.mobile ? formatMobile(person.mobile) : "No mobile"} · {person.bankCount} accounts · {person.usedCount} used</span>
+                <span className="block text-sm text-muted">{person.mobile ? formatMobile(person.mobile) : "No mobile"} · {person.bankCount} accounts</span>
+                {person.banks?.length ? (
+                  <span className="mt-2 grid gap-1">
+                    {person.banks.map((account, index) => (
+                      <span key={account.id} className="block rounded-lg bg-surface-2 px-2 py-1 text-xs">
+                        Account {index + 1}: {account.bankName} · {maskAccount(account.last4)} · {account.ifsc} · {account.holderName}
+                      </span>
+                    ))}
+                  </span>
+                ) : null}
               </span>
               <Pill status={person.status}>{person.status === "active" ? "Active" : "Inactive"}</Pill>
             </Link>

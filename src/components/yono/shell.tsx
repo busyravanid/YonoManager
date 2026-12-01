@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Link, Navigate, Outlet, useRouterState } from "@tanstack/react-router";
 import { Bell, Landmark, LayoutGrid, Menu, Search, Settings, Shield, Users, X } from "lucide-react";
 import { RedirectToSignIn, UserButton } from "@/lib/auth/gates";
 import { run } from "@/lib/yono/api";
@@ -8,12 +8,16 @@ import { BootScreen, Button, cn, Field, Modal, Wordmark } from "./ui";
 import { useYono } from "./store";
 import { toast } from "sonner";
 
-const NAV = [
+const ADMIN_NAV = [
   { to: "/", label: "Home", icon: Search, exact: true },
-  { to: "/people", label: "People", icon: Users, exact: false },
+  { to: "/people", label: "Users", icon: Users, exact: false },
   { to: "/banks", label: "Banks", icon: Landmark, exact: false },
   { to: "/apps", label: "Apps", icon: LayoutGrid, exact: false },
   { to: "/alerts", label: "Alerts", icon: Bell, exact: false },
+] as const;
+const MEMBER_NAV = [
+  { to: "/", label: "Home", icon: Search, exact: true },
+  { to: "/alerts", label: "Notifications", icon: Bell, exact: false },
 ] as const;
 
 export function Shell() {
@@ -36,6 +40,9 @@ export function Shell() {
     ) : <BootScreen />;
   }
 
+  const nav = me.role === "admin" ? ADMIN_NAV : MEMBER_NAV;
+  if (me.role !== "admin" && path !== "/" && path !== "/alerts") return <Navigate to="/" />;
+
   return (
     <div className="min-h-screen bg-bg text-ink">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface px-4 py-5 md:flex">
@@ -44,7 +51,7 @@ export function Shell() {
           {me.role === "admin" ? "MANAGER DESK" : "YOUR DESK"}
         </p>
         <nav className="mt-6 flex flex-1 flex-col gap-1">
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <Link
               key={item.to}
               to={item.to}
@@ -66,9 +73,11 @@ export function Shell() {
               <Shield className="size-5" /> Audit
             </Link>
           ) : null}
-          <Link to="/settings" className="nav-link" activeProps={{ className: "nav-link nav-on" }}>
-            <Settings className="size-5" /> Settings
-          </Link>
+          {me.role === "admin" ? (
+            <Link to="/settings" className="nav-link" activeProps={{ className: "nav-link nav-on" }}>
+              <Settings className="size-5" /> Settings
+            </Link>
+          ) : null}
           <div className="px-1 pt-2"><UserButton /></div>
         </div>
       </aside>
@@ -77,7 +86,7 @@ export function Shell() {
         <header className="topbar sticky top-0 z-20 flex h-14 items-center justify-between border-b border-line px-4">
           <div className="md:hidden"><Wordmark /></div>
           <p className="hidden text-sm text-muted md:block">
-            Accounts stay masked until you reveal them. PINs are never stored.
+            {me.role === "admin" ? "Admin controls and encrypted bank records." : "Your account count and Admin notifications."}
           </p>
           <button type="button" className="grid h-11 w-11 place-items-center rounded-full md:hidden" onClick={() => setMenu(true)} aria-label="Open menu">
             <Menu className="size-5" />
@@ -88,8 +97,8 @@ export function Shell() {
         </main>
       </div>
 
-      <nav className="tabbar fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-surface md:hidden">
-        {NAV.map((item) => {
+      <nav className={`tabbar fixed inset-x-0 bottom-0 z-20 grid ${me.role === "admin" ? "grid-cols-5" : "grid-cols-2"} border-t border-line bg-surface md:hidden`}>
+        {nav.map((item) => {
           const on = item.exact ? path === item.to : path === item.to || path.startsWith(`${item.to}/`);
           return (
             <Link key={item.to} to={item.to} className={cn("flex min-h-14 flex-col items-center justify-center gap-1 text-xs font-semibold", on ? "text-primary" : "text-muted")}>
@@ -110,8 +119,8 @@ export function Shell() {
               </button>
             </div>
             <div className="mt-4 grid gap-1">
-              <Link to="/settings" className="nav-link">Settings</Link>
-              <Link to="/help" className="nav-link">Help</Link>
+              {me.role === "admin" ? <Link to="/settings" className="nav-link">Settings</Link> : null}
+              {me.role === "admin" ? <Link to="/help" className="nav-link">Help</Link> : null}
               {me.role === "admin" ? <Link to="/audit" className="nav-link">Audit log</Link> : null}
             </div>
             <div className="mt-4"><UserButton /></div>

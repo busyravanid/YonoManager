@@ -346,7 +346,7 @@ export function grokOgHeadTags({
   documentTitle = "",
   cwd = process.cwd(),
 } = {}) {
-  const title = resolveOgTitle(site, appName, host, documentTitle);
+  const title = String(appName || resolveOgTitle({}, DEFAULT_APP_NAME, host, documentTitle)).trim();
   const publicHost = resolvePublicHost(host);
   const tags = [
     `<meta name="twitter:card" content="summary_large_image">`,
@@ -423,7 +423,7 @@ export function normalizeHeadContext(ctx = {}) {
     ctx.site !== undefined ? ctx.site : snapshotOgIdentity(cwd).site,
     cwd,
   );
-  const appName = resolveOgTitle(site, ctx.appName ?? DEFAULT_APP_NAME, ctx.host ?? "");
+  const appName = resolveOgTitle(ctx.site !== undefined ? site : {}, ctx.appName ?? DEFAULT_APP_NAME, ctx.host ?? "");
   return {
     appName,
     projectId: ctx.projectId ?? readGrokProjectId(),
@@ -440,7 +440,7 @@ export function injectGrokPwaHead(html, ctx = {}) {
   const { site, projectId, creator, creatorId, host, cwd } = normalizeHeadContext(ctx);
   const documentTitle = titleFromDocument(html);
   const appName = resolveOgTitle(
-    site,
+    ctx.site !== undefined ? site : {},
     ctx.appName ?? DEFAULT_APP_NAME,
     host,
     documentTitle,
@@ -511,7 +511,7 @@ export function createHeadInjector(ctx = {}) {
       creatorId: normalized.creatorId,
       host: normalized.host,
       cwd: normalized.cwd,
-      site: normalized.site,
+      site: ctx.site !== undefined ? normalized.site : { ...normalized.site, title: "" },
     });
 
   return {

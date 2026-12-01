@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Copy, Eye } from "lucide-react";
 import { toast } from "sonner";
@@ -7,15 +7,7 @@ import { bankFromIfsc, formatMobile, groupAccount } from "@/lib/yono/format";
 import type { BankCard, Err, Me, PersonStatus, UsageStatus, UsageTile } from "@/lib/yono/types";
 import { useYono } from "./store";
 import { PersonForm } from "./people";
-import { AccountMask, Button, cn, copyText, Empty, Field, Mark, Modal, PageHeader, Pill, SkeletonStack, usageLabel, when } from "./ui";
-
-const FILTERS: Array<{ id: "all" | UsageStatus; label: string }> = [
-  { id: "all", label: "All" },
-  { id: "not_used", label: "Not used" },
-  { id: "used", label: "Used" },
-  { id: "pending", label: "Pending" },
-  { id: "not_eligible", label: "Not eligible" },
-];
+import { AccountMask, Button, copyText, Empty, Field, Modal, PageHeader, Pill, SkeletonStack, usageLabel, when } from "./ui";
 
 export function PersonScreen({ id }: { id: string }) {
   const { me, refresh } = useYono();
@@ -23,22 +15,22 @@ export function PersonScreen({ id }: { id: string }) {
   const [person, setPerson] = useState<Me | null>(null);
   const [banks, setBanks] = useState<BankCard[]>([]);
   const [apps, setApps] = useState<UsageTile[]>([]);
+  const [bankCount, setBankCount] = useState(0);
+  const [usageBank, setUsageBank] = useState<BankCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
   const [editingBank, setEditingBank] = useState<BankCard | null>(null);
-  const [filter, setFilter] = useState<"all" | UsageStatus>("all");
-  const [appQuery, setAppQuery] = useState("");
   const [revealed, setRevealed] = useState<{ id: string; number: string } | null>(null);
-  const [noteApp, setNoteApp] = useState<UsageTile | null>(null);
 
   const load = () => {
     setError(null);
-    void run<{ ok: true; person: Me; banks: BankCard[]; apps: UsageTile[] } | Err>({ type: "getPerson", id }).then((res) => {
+    void run<{ ok: true; person: Me; banks: BankCard[]; apps: UsageTile[]; bankCount: number } | Err>({ type: "getPerson", id }).then((res) => {
       if (!res.ok) { setError(res.error); setPerson(null); return; }
       setPerson(res.person);
       setBanks(res.banks);
       setApps(res.apps);
+      setBankCount(res.bankCount);
     });
   };
   useEffect(load, [id]);
@@ -49,29 +41,40 @@ export function PersonScreen({ id }: { id: string }) {
     return () => window.clearTimeout(timer);
   }, [revealed]);
 
-  const shown = useMemo(() => {
-    const needle = appQuery.trim().toLowerCase();
-    return apps.filter((app) => (filter === "all" || app.usageStatus === filter) && (!needle || app.name.toLowerCase().includes(needle) || app.bankName.toLowerCase().includes(needle)));
-  }, [apps, filter, appQuery]);
+
 
   if (!me) return null;
   if (error) return <Empty title="Record unavailable" body={error} action={<Link to="/people" className="btn btn-ghost">Back to people</Link>} />;
   if (!person) return <SkeletonStack />;
 
-  const used = apps.filter((a) => a.usageStatus === "used").length;
   const admin = me.role === "admin";
+
+  if (!admin) {
+    return (
+      <div>
+        <PageHeader title={person.fullName || "My profile"} subtitle="Your profile is managed by the Admin." />
+        <section className="card gold-line p-5">
+          <p className="text-sm text-muted">Contact mobile number</p>
+          <p className="mt-1 text-lg font-semibold">{person.mobile ? formatMobile(person.mobile) : "Not set"}</p>
+          <div className="my-5 h-px bg-line" />
+          <p className="text-sm text-muted">Bank accounts linked to your profile</p>
+          <p className="mt-1 text-4xl font-semibold tabular-nums">{bankCount}</p>
+          <p className="mt-3 text-sm text-muted">Only your Admin can view or manage bank details. Contact your Admin if this count needs updating.</p>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div>
       <PageHeader
         title={person.fullName || "Unnamed"}
         subtitle={`${person.mobile ? formatMobile(person.mobile) : "No mobile"} · joined ${when(person.createdAt)}`}
-        action={<Button variant="ghost" onClick={() => setEdit(true)}>Edit</Button>}
+        action={admin ? <Button variant="ghost" onClick={() => setEdit(true)}>Edit</Button> : null}
       />
       <div className="mb-4 flex flex-wrap gap-2">
         <Pill status={person.status}>{person.status === "active" ? "Active" : "Inactive"}</Pill>
         <Pill status={person.isAdult ? "used" : "not_eligible"}>{person.isAdult ? "18+" : "18+ not marked"}</Pill>
-        <Pill>{used}/65 apps used</Pill>
       </div>
       {person.notes ? <p className="card mb-4 px-4 py-3 text-sm">{person.notes}</p> : null}
 
@@ -82,11 +85,11 @@ export function PersonScreen({ id }: { id: string }) {
         </div>
         {banks.length === 0 ? <Empty title="No account yet" body="Add the account they sent you. It is encrypted, and the full number stays hidden until you reveal it." /> : (
           <div className="grid gap-3">
-            {banks.map((bank) => (
+            {banks.map((bank, index) => (
               <article key={bank.id} className="card gold-line px-4 py-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-sm text-muted">{person.fullName}</p>
+                    <p className="text-sm text-muted">Account {index + 1} · {person.fullName}</p>
                     <h3 className="text-lg font-semibold">{bank.bankName}</h3>
                   </div>
                   <Pill status={bank.status}>{bank.status === "active" ? "Active" : "Inactive"}</Pill>
@@ -118,6 +121,21 @@ export function PersonScreen({ id }: { id: string }) {
                     });
                   }}>Delete</Button>
                 </div> : <p className="mt-3 text-xs text-muted">Only the administrator can manage or reveal bank details.</p>}
+                {bank.appUsage.length ? (
+                  <div className="mt-3 rounded-xl bg-surface-2 p-3">
+                    <p className="text-xs font-semibold text-muted">APP STATUS</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {bank.appUsage.map((item) => (
+                        <span key={item.appId} className="rounded-lg bg-surface px-2 py-1 text-xs">
+                          {item.appName}: {usageLabel(item.status)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                <div className="mt-3">
+                  <Button variant="ghost" onClick={() => setUsageBank(bank)}>Set app status</Button>
+                </div>
                 {bank.history.length ? (
                   <ul className="mt-3 space-y-1 text-xs text-muted">
                     {bank.history.map((item, index) => <li key={`${item.createdAt}-${index}`}>{when(item.createdAt, true)} · {item.detail}</li>)}
@@ -129,62 +147,7 @@ export function PersonScreen({ id }: { id: string }) {
         )}
       </section>
 
-      <section>
-        <h2 className="text-lg font-semibold">YONO apps</h2>
-        <p className="mt-1 text-sm text-muted">65 slots. Rename them in App Manager. Marking Used again only updates the existing row.</p>
-        <input className="field mt-3" placeholder="Filter apps" value={appQuery} onChange={(e) => setAppQuery(e.target.value)} />
-        <div className="chips mt-3 flex gap-2">
-          {FILTERS.map((item) => {
-            const count = item.id === "all" ? apps.length : apps.filter((app) => app.usageStatus === item.id).length;
-            return (
-              <button key={item.id} type="button" className={cn("btn shrink-0", filter === item.id ? "btn-primary" : "btn-ghost")} onClick={() => setFilter(item.id)}>
-                {item.label} {count}
-              </button>
-            );
-          })}
-        </div>
-        <div className="mt-3 grid gap-2">
-          {shown.map((app) => (
-            <article key={app.id} className={cn("card flex items-center gap-3 px-3 py-3", `usage-${app.usageStatus}`)}>
-              <Mark name={app.name} logo={app.logo} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{app.name}</p>
-                <p className="truncate text-sm text-muted">{app.bankName || "No bank linked"}{app.usedOn ? ` · ${when(app.usedOn)}` : ""}{app.appStatus === "paused" ? " · paused" : ""}</p>
-              </div>
-              {admin ? (
-                <select
-                  className="field w-36"
-                  value={app.usageStatus}
-                  aria-label={`Status for ${app.name}`}
-                  onChange={(e) => {
-                    const status = e.target.value as UsageStatus;
-                    void run<{ ok: true; already: boolean; noBank: boolean } | Err>({
-                      type: "setUsage",
-                      participantId: person.id,
-                      appId: app.id,
-                      status,
-                      usedOn: app.usedOn ?? "",
-                      notes: app.notes,
-                    }).then((res) => {
-                      if (!res.ok) { toast.error(res.error); return; }
-                      if (res.already) toast("Already used. Existing record updated.");
-                      else if (res.noBank) toast("Marked used, but no bank account is on file.");
-                      load();
-                      void refresh();
-                    });
-                  }}
-                >
-                  <option value="not_used">Not used</option>
-                  <option value="used">Used</option>
-                  <option value="pending">Pending</option>
-                  <option value="not_eligible">Not eligible</option>
-                </select>
-              ) : <Pill status={app.usageStatus}>{usageLabel(app.usageStatus)}</Pill>}
-              {admin ? <button type="button" className="text-sm font-semibold text-primary" onClick={() => setNoteApp(app)}>Note</button> : null}
-            </article>
-          ))}
-        </div>
-      </section>
+
 
       {admin ? (
         <div className="mt-6 flex flex-wrap gap-2">
@@ -212,6 +175,12 @@ export function PersonScreen({ id }: { id: string }) {
         </div>
       ) : null}
 
+      <BankUsageForm
+        bank={usageBank}
+        apps={apps}
+        onClose={() => setUsageBank(null)}
+        onSaved={() => { setUsageBank(null); load(); }}
+      />
       <PersonForm
         open={edit}
         initial={person}
@@ -225,13 +194,65 @@ export function PersonScreen({ id }: { id: string }) {
         onClose={() => setBankOpen(false)}
         onSaved={() => { setBankOpen(false); load(); void refresh(); }}
       />
-      <NoteForm
-        app={noteApp}
-        participantId={person.id}
-        onClose={() => setNoteApp(null)}
-        onSaved={() => { setNoteApp(null); load(); }}
-      />
     </div>
+  );
+}
+
+function BankUsageForm({
+  bank,
+  apps,
+  onClose,
+  onSaved,
+}: {
+  bank: BankCard | null;
+  apps: UsageTile[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [appId, setAppId] = useState("");
+  const [status, setStatus] = useState<UsageStatus>("not_used");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!bank) return;
+    setAppId(apps[0]?.id ?? "");
+    setStatus("not_used");
+  }, [bank, apps]);
+  useEffect(() => {
+    if (!bank || !appId) return;
+    setStatus(bank.appUsage.find((item) => item.appId === appId)?.status ?? "not_used");
+  }, [bank, appId]);
+  return (
+    <Modal open={Boolean(bank)} title="Bank account app status" onClose={onClose}>
+      {bank ? (
+        <form className="space-y-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (!appId) return;
+          setBusy(true);
+          void run<{ ok: true } | Err>({ type: "setBankUsage", bankId: bank.id, appId, status }).then((res) => {
+            setBusy(false);
+            if (!res.ok) { toast.error(res.error); return; }
+            toast.success("Bank account status updated for this app.");
+            onSaved();
+          }).catch(() => setBusy(false));
+        }}>
+          <p className="text-sm text-muted">{bank.bankName} · account ending {bank.last4}</p>
+          <Field label="App / site">
+            <select className="field" value={appId} onChange={(e) => setAppId(e.target.value)} required>
+              {apps.map((app) => <option key={app.id} value={app.id}>{app.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Status">
+            <select className="field" value={status} onChange={(e) => setStatus(e.target.value as UsageStatus)}>
+              <option value="not_used">Not used</option>
+              <option value="used">Used</option>
+              <option value="pending">Pending</option>
+              <option value="not_eligible">Not eligible</option>
+            </select>
+          </Field>
+          <Button type="submit" disabled={busy || !appId} className="w-full">{busy ? "Saving…" : "Save status"}</Button>
+        </form>
+      ) : null}
+    </Modal>
   );
 }
 
@@ -320,52 +341,6 @@ function BankForm({
           </select>
         </Field>
         <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save account"}</Button>
-      </form>
-    </Modal>
-  );
-}
-
-function NoteForm({
-  app,
-  participantId,
-  onClose,
-  onSaved,
-}: {
-  app: UsageTile | null;
-  participantId: string;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [notes, setNotes] = useState("");
-  const [usedOn, setUsedOn] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    setNotes(app?.notes ?? "");
-    setUsedOn(app?.usedOn ?? "");
-  }, [app]);
-  return (
-    <Modal open={Boolean(app)} title={app ? app.name : "Note"} onClose={onClose}>
-      <form className="space-y-3" onSubmit={(event) => {
-        event.preventDefault();
-        if (!app) return;
-        setBusy(true);
-        void run<{ ok: true; already: boolean } | Err>({
-          type: "setUsage",
-          participantId,
-          appId: app.id,
-          status: app.usageStatus,
-          usedOn,
-          notes,
-        }).then((res) => {
-          setBusy(false);
-          if (!res.ok) { toast.error(res.error); return; }
-          if (res.already) toast("Already on file. Note updated.");
-          onSaved();
-        });
-      }}>
-        <Field label="Date used"><input className="field" type="date" value={usedOn} onChange={(e) => setUsedOn(e.target.value)} /></Field>
-        <Field label="Note"><textarea className="field" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-        <Button type="submit" disabled={busy}>Save note</Button>
       </form>
     </Modal>
   );

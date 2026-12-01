@@ -15,6 +15,7 @@ export type Me = {
   createdAt: string;
   updatedAt: string;
   hasLogin: boolean;
+  loginId: string | null;
 };
 
 export type Stat = { label: string; value: number };
@@ -37,6 +38,7 @@ export type Snippet = {
   updatedAt: string;
   usedCount: number;
   bankCount: number;
+  banks?: { id: string; last4: string; ifsc: string; bankName: string; holderName: string; status: PersonStatus }[];
 };
 
 export type BankCard = {
@@ -52,6 +54,7 @@ export type BankCard = {
   createdAt: string;
   updatedAt: string;
   history: { action: string; detail: string; createdAt: string }[];
+  appUsage: { appId: string; appName: string; status: UsageStatus; usedOn: string | null }[];
 };
 
 export type AppTile = {
@@ -80,6 +83,15 @@ export type UsageTile = {
 
 export type Action =
   | { type: "bootstrap"; deviceId: string }
+  | {
+      type: "createManagedUser";
+      loginId: string;
+      password: string;
+      fullName: string;
+      mobile: string;
+      isAdult: boolean;
+      consent: boolean;
+    }
   | {
       type: "savePerson";
       id?: string;
@@ -128,6 +140,12 @@ export type Action =
       status: "active" | "paused";
       notes: string;
       logo: string | null;
+    }
+  | {
+      type: "setBankUsage";
+      bankId: string;
+      appId: string;
+      status: UsageStatus;
     }
   | {
       type: "setUsage";

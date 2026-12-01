@@ -28,7 +28,7 @@
  * a verified id via `@/lib/auth/middleware`.
  */
 import { betterAuth } from "better-auth";
-import { bearer, genericOAuth } from "better-auth/plugins";
+import { admin, bearer, genericOAuth } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { getCookie } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
@@ -76,7 +76,13 @@ const grokIssuer = env("GROK_AUTH_ISSUER") ?? GROK_ISSUER_DEFAULT;
 const grokClientId = env("GROK_AUTH_CLIENT_ID");
 const grokClientSecret = env("GROK_AUTH_CLIENT_SECRET");
 const grokOAuthConfigured =
-  !authDisabled && Boolean(grokClientId && grokClientSecret);
+  !authDisabled && env("VITE_GROK_AUTH_ENABLED") === "true" && Boolean(grokClientId && grokClientSecret);
+const adminEmails = new Set(
+  (env("YONO_ADMIN_EMAILS") ?? "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean),
+);
 
 /** True when at least one real authentication method is active. */
 export const authConfigured =
@@ -151,8 +157,8 @@ const grokOAuthPlugin = grokOAuthConfigured
   ? genericOAuth({
       config: GROK_PROVIDERS.map(({ providerId, idp }) => ({
         providerId,
-        clientId: grokClientId as string,
-        clientSecret: grokClientSecret as string,
+        clientId: grokClientId!,
+        clientSecret: grokClientSecret!,
         // Prefer static endpoints over `discoveryUrl` so initiating (and
         // completing) OAuth does not wait on a broker discovery fetch.
         authorizationUrl: grokAuthorizationUrl,
@@ -165,7 +171,6 @@ const grokOAuthPlugin = grokOAuthConfigured
         // `prompt=select_account`, the user always gets the account chooser
         // and can pick (or switch) which account to sign in with.
         authorizationUrlParams: { idp, prompt: "login" },
-        disableSignUp: true,
       })),
     })
   : null;
@@ -208,10 +213,28 @@ export const auth = betterAuth({
   // flicker-prevention guidance (gate on `isPending`; SSR the session).
   session: { cookieCache: { enabled: true, maxAge: 300 } },
 
-  // Local email/password — toggled only via `./email-password` (not a plugin).
+  // Only Admin-created credentials may sign in. The public sign-up endpoint is
+  // disabled; the Admin plugin provisions managed users on the server.
   ...(emailAndPasswordEnabled
-    ? { emailAndPassword: { enabled: true, disableSignUp: true } }
+    ? { emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 8, maxPasswordLength: 128 } }
     : {}),
+
+  // OAuth may create only an allowlisted bootstrap administrator. Synthetic
+  // managed-user addresses are created through the Admin plugin API. Every
+  // other identity is rejected before a Better Auth user row is persisted.
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => {
+          const email = user.email.trim().toLowerCase();
+          const isManagedLogin = email.endsWith("@users.yonomgr.invalid");
+          const isBootstrapAdmin = adminEmails.has(email);
+          if (!isManagedLogin && !isBootstrapAdmin) return false;
+          return { data: { ...user, role: isBootstrapAdmin ? "admin" : "user" } };
+        },
+      },
+    },
+  },
 
   // `__Host-` prefixed cookies: the browser REFUSES any same-named cookie that
   // carries a `Domain` attribute, so a sibling `*.grok.me` app cannot "toss" a
@@ -232,6 +255,7 @@ export const auth = betterAuth({
   },
 
   plugins: [
+    admin({ defaultRole: "user" }),
     gateIdentitySessions(),
 
     // One genericOAuth provider per upstream (when auth is on), all federating

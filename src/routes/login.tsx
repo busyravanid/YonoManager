@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { GROK_PROVIDERS, authClient, signIn } from "@/lib/auth/client";
+import { GROK_PROVIDERS, authClient, grokAuthEnabled, signIn } from "@/lib/auth/client";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 import { BootScreen, Button, Field, Wordmark } from "@/components/yono/ui";
 
@@ -12,9 +12,15 @@ function stashToken(token: string | null) {
   try { sessionStorage.setItem("grok-auth.bearer-token", token); } catch { /* ignore */ }
 }
 
+function toAuthEmail(identifier: string): string {
+  const value = identifier.trim();
+  if (value.includes("@")) return value.toLowerCase();
+  return `${value.toLowerCase()}@users.yonomgr.invalid`;
+}
+
 function Login() {
   const { user, isPending } = useCurrentUserState();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -27,22 +33,22 @@ function Login() {
         <Wordmark onDark />
         <div className="max-w-md py-10">
           <p className="brand-gold text-xs font-semibold tracking-widest">PRIVATE DESK</p>
-          <h1 className="on-dark mt-3 text-4xl font-semibold">Stop scrolling WhatsApp for a bank account.</h1>
-          <p className="brand-gold mt-4 text-sm">People, IFSC, masked accounts, and all 65 YONO slots. One search.</p>
+          <h1 className="on-dark mt-3 text-4xl font-semibold">Your account, managed by your Admin.</h1>
+          <p className="brand-gold mt-4 text-sm">Sign in with the User ID and password provided by your Admin.</p>
         </div>
-        <p className="brand-gold text-xs">Consent only. No PINs. No passwords for external apps.</p>
+        <p className="brand-gold text-xs">Bank account details are private. Users can only see their account count and notifications.</p>
       </section>
       <section className="flex items-center bg-bg px-6 py-10">
         <div className="mx-auto w-full max-w-sm">
           <h2 className="text-2xl font-semibold">Welcome back</h2>
-          <p className="mt-1 text-sm text-muted">Only approved login accounts can access this desk.</p>
+          <p className="mt-1 text-sm text-muted">Only Admin-created accounts can sign in. Public registration is disabled.</p>
           <form
             className="mt-5 space-y-3"
             onSubmit={(event) => {
               event.preventDefault();
               setBusy(true);
               void authClient.signIn.email({
-                email,
+                email: toAuthEmail(identifier),
                 password,
                 fetchOptions: {
                   onSuccess(ctx) { stashToken(ctx.response.headers.get("set-auth-token")); },
@@ -51,25 +57,32 @@ function Login() {
                 setBusy(false);
                 if (res.error) { toast.error(res.error.message || "Sign-in failed"); return; }
                 window.location.assign("/");
-              }).catch(() => { setBusy(false); toast.error("Sign-in failed. Please try again."); });
+              }).catch((error: unknown) => {
+                setBusy(false);
+                toast.error(error instanceof Error ? error.message : "Sign-in failed");
+              });
             }}
           >
-            <Field label="Email"><input className="field" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
+            <Field label="User ID or Admin email">
+              <input className="field" value={identifier} onChange={(e) => setIdentifier(e.target.value)} autoComplete="username" required />
+            </Field>
             <Field label="Password">
               <input className="field" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
             </Field>
             <Button type="submit" className="w-full" disabled={busy}>{busy ? "Please wait…" : "Sign in"}</Button>
           </form>
-          {import.meta.env.VITE_GROK_AUTH_ENABLED === "true" ? <>
-            <div className="my-5 h-px bg-line" />
-            <div className="grid gap-2">
-              {GROK_PROVIDERS.map((provider) => (
-                <Button key={provider.providerId} variant="ghost" onClick={() => void signIn(provider.providerId, { callbackURL: "/" }).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Sign-in failed"))}>
-                  Continue with {provider.label}
-                </Button>
-              ))}
-            </div>
-          </> : null}
+          {grokAuthEnabled ? (
+            <>
+              <div className="my-5 h-px bg-line" />
+              <div className="grid gap-2">
+                {GROK_PROVIDERS.map((provider) => (
+                  <Button key={provider.providerId} variant="ghost" onClick={() => void signIn(provider.providerId, { callbackURL: "/" }).catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Sign-in failed"))}>
+                    Continue with {provider.label}
+                  </Button>
+                ))}
+              </div>
+            </>
+          ) : null}
         </div>
       </section>
     </main>

@@ -1,4 +1,6 @@
 import { getSql, type Sql } from "@/lib/db";
+import { getRequest } from "@tanstack/react-start/server";
+import { auth } from "@/lib/auth/server";
 import { accountHmac, decryptAccount, encryptAccount, vaultKey } from "./crypto.server";
 import {
   bankFromIfsc,
@@ -23,6 +25,7 @@ import type {
 type PRow = {
   id: string;
   auth_user_id: string | null;
+  login_id: string | null;
   full_name: string;
   mobile: string;
   age: number | string | null;
@@ -80,6 +83,7 @@ function toMe(row: PRow): Me {
     createdAt: iso(row.created_at) ?? "",
     updatedAt: iso(row.updated_at) ?? "",
     hasLogin: Boolean(row.auth_user_id),
+    loginId: row.login_id ?? null,
   };
 }
 
@@ -96,35 +100,42 @@ async function writeAudit(
 }
 
 async function ensureActor(sql: Sql, userId: string, deviceId: string | null): Promise<Actor> {
-  const authRows = await sql<{ name: string; email: string }>`
-    select name, email from "user" where id = ${userId} limit 1`;
+  const authRows = await sql<{ name: string; email: string; role: string | null }>`
+    select name, email, role from "user" where id = ${userId} limit 1`;
   const authUser = authRows[0];
-  const adminEmails = (process.env.YONO_ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean);
-  const isAllowlistedAdmin = Boolean(
-    authUser?.email && adminEmails.includes(authUser.email.trim().toLowerCase()),
+  if (!authUser) throw new Error("Your login could not be verified.");
+  const adminEmails = new Set(
+    (process.env.YONO_ADMIN_EMAILS ?? "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
   );
+  const isBootstrapAdmin = adminEmails.has(authUser.email.trim().toLowerCase());
 
   let rows = await sql<PRow>`select * from participants where auth_user_id = ${userId} limit 1`;
   if (!rows[0]) {
-    if (!isAllowlistedAdmin) {
-      throw new Error("This account is not enabled. Ask the administrator to create your access.");
+    if (!isBootstrapAdmin) {
+      throw new Error("This login has not been created by an Admin. Ask your Admin to create your User ID.");
     }
     const id = crypto.randomUUID();
-    const fullName = (authUser?.name ?? "Administrator").slice(0, 80);
-    await sql`insert into participants (id, auth_user_id, full_name, role)
-      values (${id}, ${userId}, ${fullName}, 'admin')`;
+    const fullName = (authUser.name ?? "Administrator").slice(0, 80);
+    await sql`update "user" set role = 'admin' where id = ${userId}`;
+    await sql`insert into participants (id, auth_user_id, full_name, role, status)
+      values (${id}, ${userId}, ${fullName}, 'admin', 'active')`;
     await writeAudit(sql, userId, "person.create", "participant", id, "Allowlisted administrator bootstrap");
     rows = await sql<PRow>`select * from participants where id = ${id}`;
-  } else if (isAllowlistedAdmin && rows[0].role !== "admin") {
-    await sql`update participants set role = 'admin', updated_at = now() where id = ${rows[0].id}`;
-    await writeAudit(sql, userId, "role.set", "participant", rows[0].id, "Promoted by YONO_ADMIN_EMAILS allowlist");
-    rows = await sql<PRow>`select * from participants where id = ${rows[0].id}`;
+  } else if (isBootstrapAdmin) {
+    await sql`update "user" set role = 'admin' where id = ${userId}`;
+    await sql`update participants set role = 'admin', updated_at = now() where auth_user_id = ${userId}`;
+    rows = await sql<PRow>`select * from participants where auth_user_id = ${userId} limit 1`;
   }
+
   const row = rows[0];
   if (!row) throw new Error("Could not open your profile.");
+  await sql`update "user" set role = ${row.role === "admin" ? "admin" : "user"} where id = ${userId}`;
+  if (row.status === "inactive" && row.role !== "admin") {
+    throw new Error("Your account is inactive. Contact the Admin.");
+  }
   if (deviceId) {
     const id = deviceId.slice(0, 80);
     if (/^[a-zA-Z0-9-]{8,80}$/.test(id)) {
@@ -133,6 +144,52 @@ async function ensureActor(sql: Sql, userId: string, deviceId: string | null): P
     }
   }
   return { ...toMe(row), userId };
+}
+
+async function createManagedUser(sql: Sql, actor: Actor, action: Extract<Action, { type: "createManagedUser" }>) {
+  assertAdmin(actor);
+  const loginId = action.loginId.trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(loginId)) {
+    return fail("User ID must be 3–32 characters: letters, numbers, dot, underscore or hyphen.");
+  }
+  const fullName = action.fullName.trim().slice(0, 80);
+  if (fullName.length < 2) return fail("Enter the user's full name.");
+  const mobile = normalizeMobile(action.mobile);
+  if (!mobile) return fail("Enter a valid 10-digit contact mobile number.");
+  if (action.password.length < 8 || action.password.length > 128) {
+    return fail("Password must be 8–128 characters.");
+  }
+  if (!action.isAdult || !action.consent) {
+    return fail("Confirm the user is 18+ and has consented to this record being stored.");
+  }
+  const existing = await sql<{ id: string }>`select id from participants where login_id = ${loginId} limit 1`;
+  if (existing[0]) return fail("That User ID is already taken.");
+
+  const email = `${loginId}@users.yonomgr.invalid`;
+  const request = getRequest();
+  if (!request) return fail("Could not verify the administrator request. Please retry.");
+  const created = await auth.api.createUser({
+    body: { email, password: action.password, name: fullName, role: "user" },
+    headers: request.headers,
+  });
+  const createdRecord = created as unknown as { id?: string; user?: { id?: string } };
+  const authUserId = createdRecord.user?.id ?? createdRecord.id;
+  if (!authUserId) throw new Error("Authentication account was created without a user ID.");
+
+  const id = crypto.randomUUID();
+  try {
+    await sql`insert into participants
+      (id, auth_user_id, login_id, full_name, mobile, is_adult, status, role, consent_at)
+      values (${id}, ${authUserId}, ${loginId}, ${fullName}, ${mobile}, true, 'active', 'member', now())`;
+  } catch (error) {
+    try {
+      await auth.api.removeUser({ body: { userId: authUserId }, headers: request.headers });
+    } catch { /* the original insert error is more useful */ }
+    throw error;
+  }
+  await sql`update "user" set role = 'user' where id = ${authUserId}`;
+  await writeAudit(sql, actor.userId, "user.provision", "participant", id, `Created login ${loginId}`);
+  return { ok: true as const, id, loginId };
 }
 
 async function mustSee(sql: Sql, actor: Actor, participantId: string): Promise<PRow> {
@@ -192,7 +249,7 @@ async function adminStats(sql: Sql): Promise<Stat[]> {
       (select count(*) from participants where status = 'active') as active,
       (select count(*) from devices where last_seen > now() - interval '30 days') as devices,
       (select count(*) from bank_accounts) as banks,
-      (select count(*) from app_usage where status = 'used') as used`;
+      (select count(*) from bank_app_usage where status = 'used') as used`;
   const row = rows[0];
   return [
     { label: "People", value: num(row?.users) },
@@ -208,6 +265,7 @@ function needsSetup(me: Me): boolean {
 }
 
 async function savePerson(sql: Sql, actor: Actor, action: Extract<Action, { type: "savePerson" }>) {
+  assertAdmin(actor);
   const fullName = action.fullName.trim().slice(0, 80);
   if (fullName.length < 2) return fail("Enter the full name.");
   const mobile = normalizeMobile(action.mobile);
@@ -261,6 +319,7 @@ async function savePerson(sql: Sql, actor: Actor, action: Extract<Action, { type
 }
 
 async function erasePerson(sql: Sql, actor: Actor, id: string) {
+  assertAdmin(actor);
   const row = await mustSee(sql, actor, id);
   if (row.role === "admin") {
     const admins = await sql<{ n: unknown }>`select count(*)::int as n from participants where role = 'admin'`;
@@ -290,6 +349,7 @@ async function erasePerson(sql: Sql, actor: Actor, id: string) {
 }
 
 async function search(sql: Sql, actor: Actor, action: Extract<Action, { type: "search" }>) {
+  assertAdmin(actor);
   const q = action.q.trim().slice(0, 80);
   const qLike = likePattern(q);
   const digits = q.replace(/\D/g, "");
@@ -317,9 +377,14 @@ async function search(sql: Sql, actor: Actor, action: Extract<Action, { type: "s
     updated_at: string | Date;
     used_count: unknown;
     bank_count: unknown;
+    bank_details: { id: string; last4: string; ifsc: string; bankName: string; holderName: string; status: string }[] | null;
   }>`select p.id, p.full_name, p.mobile, p.status, p.is_adult, p.updated_at,
-      (select count(*) from app_usage u where u.participant_id = p.id and u.status = 'used') as used_count,
-      (select count(*) from bank_accounts b where b.participant_id = p.id) as bank_count
+      (select count(*) from bank_app_usage bu join bank_accounts b on b.id = bu.bank_id where b.participant_id = p.id and bu.status = 'used') as used_count,
+      (select count(*) from bank_accounts b where b.participant_id = p.id) as bank_count,
+      (select coalesce(json_agg(json_build_object(
+        'id', b.id, 'last4', b.last4, 'ifsc', b.ifsc, 'bankName', b.bank_name,
+        'holderName', b.holder_name, 'status', b.status
+      ) order by b.updated_at desc), '[]'::json) from bank_accounts b where b.participant_id = p.id) as bank_details
     from participants p
     where (${admin} or p.auth_user_id = ${actor.userId})
       and (${status} = '' or p.status = ${status})
@@ -330,10 +395,15 @@ async function search(sql: Sql, actor: Actor, action: Extract<Action, { type: "s
         where b.participant_id = p.id and b.bank_name ilike ${bankLike} escape '\\'
       ))
       and (${usage} = '' or exists (
+        select 1 from bank_accounts b
+        join bank_app_usage bu on bu.bank_id = b.id
+        join yono_apps a on a.id = bu.app_id
+        where b.participant_id = p.id and (${appId} = '' or a.id = ${appId})
+          and bu.status = ${usage}
+      ) or exists (
         select 1 from yono_apps a
         left join app_usage u on u.app_id = a.id and u.participant_id = p.id
-        where (${appId} = '' or a.id = ${appId})
-          and coalesce(u.status, 'not_used') = ${usage}
+        where (${appId} = '' or a.id = ${appId}) and coalesce(u.status, 'not_used') = ${usage}
       ))
       and (
         ${q} = ''
@@ -353,6 +423,12 @@ async function search(sql: Sql, actor: Actor, action: Extract<Action, { type: "s
           select 1 from app_usage u
           join yono_apps a on a.id = u.app_id
           where u.participant_id = p.id and a.name ilike ${qLike} escape '\\'
+        )
+        or exists (
+          select 1 from bank_app_usage bu
+          join bank_accounts b on b.id = bu.bank_id
+          join yono_apps a on a.id = bu.app_id
+          where b.participant_id = p.id and a.name ilike ${qLike} escape '\\'
         )
       )
     order by p.updated_at desc
@@ -385,6 +461,10 @@ async function search(sql: Sql, actor: Actor, action: Extract<Action, { type: "s
               select 1 from app_usage u join yono_apps a on a.id = u.app_id
               where u.participant_id = p.id and a.name ilike ${qLike} escape '\\'
             )
+            or exists (
+              select 1 from bank_app_usage bu join yono_apps a on a.id = bu.app_id
+              where bu.bank_id = b.id and a.name ilike ${qLike} escape '\\'
+            )
           )
         order by b.updated_at desc
         limit 200`
@@ -407,6 +487,7 @@ async function search(sql: Sql, actor: Actor, action: Extract<Action, { type: "s
     updatedAt: iso(p.updated_at) ?? "",
     usedCount: num(p.used_count),
     bankCount: num(p.bank_count),
+    banks: (p.bank_details ?? []).map((bank) => ({ ...bank, status: (bank.status === "inactive" ? "inactive" : "active") as PersonStatus })),
   }));
 
   return {
@@ -433,9 +514,11 @@ async function search(sql: Sql, actor: Actor, action: Extract<Action, { type: "s
 }
 
 async function listPeople(sql: Sql, actor: Actor) {
-  const admin = actor.role === "admin";
+  assertAdmin(actor);
+  const admin = true;
   const people = await sql<{
     id: string;
+    login_id: string | null;
     full_name: string;
     mobile: string;
     status: string;
@@ -445,10 +528,14 @@ async function listPeople(sql: Sql, actor: Actor) {
     used_count: unknown;
     pending_count: unknown;
     app_names: string[] | null;
-  }>`select id, full_name, mobile, status, is_adult, updated_at, created_at,
-      (select count(*) from app_usage u where u.participant_id = participants.id and u.status = 'used') as used_count,
-      (select count(*) from app_usage u where u.participant_id = participants.id and u.status = 'pending') as pending_count,
-      (select array_agg(distinct a.name) from app_usage u join yono_apps a on a.id = u.app_id where u.participant_id = participants.id) as app_names
+  }>`select id, login_id, full_name, mobile, status, is_adult, updated_at, created_at,
+      (select count(*) from bank_app_usage bu join bank_accounts b on b.id = bu.bank_id where b.participant_id = participants.id and bu.status = 'used') as used_count,
+      (select count(*) from bank_app_usage bu join bank_accounts b on b.id = bu.bank_id where b.participant_id = participants.id and bu.status = 'pending') as pending_count,
+      (select array_agg(distinct app_name) from (
+        select a.name as app_name from app_usage u join yono_apps a on a.id = u.app_id where u.participant_id = participants.id
+        union
+        select a.name as app_name from bank_app_usage bu join bank_accounts b on b.id = bu.bank_id join yono_apps a on a.id = bu.app_id where b.participant_id = participants.id
+      ) app_names) as app_names
     from participants
     where (${admin} or auth_user_id = ${actor.userId})
     order by updated_at desc
@@ -469,6 +556,7 @@ async function listPeople(sql: Sql, actor: Actor) {
     ok: true as const,
     people: people.map((p) => ({
       id: p.id,
+      loginId: p.login_id,
       fullName: p.full_name || "Unnamed",
       mobile: p.mobile,
       status: (p.status === "inactive" ? "inactive" : "active") as PersonStatus,
@@ -478,7 +566,7 @@ async function listPeople(sql: Sql, actor: Actor) {
       usedCount: num(p.used_count),
       pendingCount: num(p.pending_count),
       appNames: p.app_names ?? [],
-      banks: banks
+      banks: (admin ? banks : [])
         .filter((b) => b.participant_id === p.id)
         .map((b) => ({
           id: b.id,
@@ -494,6 +582,10 @@ async function listPeople(sql: Sql, actor: Actor) {
 
 async function getPerson(sql: Sql, actor: Actor, id: string) {
   const row = await mustSee(sql, actor, id);
+  if (actor.role !== "admin") {
+    const count = await sql<{ n: unknown }>`select count(*)::int as n from bank_accounts where participant_id = ${row.id}`;
+    return { ok: true as const, person: toMe(row), banks: [], apps: [], bankCount: num(count[0]?.n) };
+  }
   const banks = await sql<{
     id: string;
     last4: string;
@@ -530,6 +622,16 @@ async function getPerson(sql: Sql, actor: Actor, id: string) {
     from yono_apps a
     left join app_usage u on u.app_id = a.id and u.participant_id = ${row.id}
     order by a.sort_order`;
+  const bankUsage = await sql<{
+    bank_id: string;
+    app_id: string;
+    app_name: string;
+    status: string;
+    used_on: string | null;
+  }>`select u.bank_id, u.app_id, a.name as app_name, u.status, u.used_on::text as used_on
+    from bank_app_usage u join yono_apps a on a.id = u.app_id
+    where u.bank_id in (select id from bank_accounts where participant_id = ${row.id})
+    order by a.sort_order`;
   const cards: BankCard[] = banks.map((b) => ({
     id: b.id,
     participantId: row.id,
@@ -545,6 +647,14 @@ async function getPerson(sql: Sql, actor: Actor, id: string) {
       .filter((h) => h.entity_id === b.id)
       .slice(0, 6)
       .map((h) => ({ action: h.action, detail: h.detail, createdAt: iso(h.created_at) ?? "" })),
+    appUsage: bankUsage
+      .filter((u) => u.bank_id === b.id)
+      .map((u) => ({
+        appId: u.app_id,
+        appName: u.app_name,
+        status: USAGE.includes(u.status as UsageStatus) ? (u.status as UsageStatus) : "not_used",
+        usedOn: u.used_on,
+      })),
   }));
   const tiles: UsageTile[] = apps.map((a) => ({
     id: a.id,
@@ -558,7 +668,7 @@ async function getPerson(sql: Sql, actor: Actor, id: string) {
     usedOn: a.used_on,
     notes: a.usage_notes ?? "",
   }));
-  return { ok: true as const, person: toMe(row), banks: cards, apps: tiles };
+  return { ok: true as const, person: toMe(row), banks: cards, apps: tiles, bankCount: cards.length };
 }
 
 async function saveBank(sql: Sql, actor: Actor, action: Extract<Action, { type: "saveBank" }>) {
@@ -667,6 +777,7 @@ async function deleteBank(sql: Sql, actor: Actor, id: string) {
 }
 
 async function listBanks(sql: Sql, actor: Actor) {
+  assertAdmin(actor);
   const admin = actor.role === "admin";
   const banks = await sql<{
     id: string;
@@ -710,6 +821,7 @@ async function listBanks(sql: Sql, actor: Actor) {
       createdAt: iso(b.created_at) ?? "",
       updatedAt: iso(b.updated_at) ?? "",
       history: [],
+      appUsage: [],
     })),
     breakdown: breakdown.map((b) => ({ bankName: b.bank_name, count: num(b.n) })),
   };
@@ -744,6 +856,7 @@ function mapApp(row: {
 }
 
 async function listApps(sql: Sql, actor: Actor) {
+  assertAdmin(actor);
   const admin = actor.role === "admin";
   const rows = await sql<{
     id: string;
@@ -757,8 +870,8 @@ async function listApps(sql: Sql, actor: Actor) {
     pending_count: unknown;
     mine_status: string | null;
   }>`select a.id, a.name, a.logo, a.bank_name, a.status, a.notes, a.sort_order,
-      (select count(*) from app_usage u where u.app_id = a.id and u.status = 'used') as used_count,
-      (select count(*) from app_usage u where u.app_id = a.id and u.status = 'pending') as pending_count,
+      (select count(*) from bank_app_usage u where u.app_id = a.id and u.status = 'used') as used_count,
+      (select count(*) from bank_app_usage u where u.app_id = a.id and u.status = 'pending') as pending_count,
       (select u.status from app_usage u where u.app_id = a.id and u.participant_id = ${actor.id} limit 1) as mine_status
     from yono_apps a
     order by a.sort_order`;
@@ -787,6 +900,23 @@ async function saveApp(sql: Sql, actor: Actor, action: Extract<Action, { type: "
     returning id`;
   if (!updated[0]) return fail("App not found.");
   await writeAudit(sql, actor.userId, "app.update", "app", action.id, `Renamed slot to ${name}`);
+  return { ok: true as const };
+}
+
+async function setBankUsage(sql: Sql, actor: Actor, action: Extract<Action, { type: "setBankUsage" }>) {
+  assertAdmin(actor);
+  if (!USAGE.includes(action.status)) return fail("Unknown bank/app status.");
+  const bank = await sql<{ id: string; participant_id: string; last4: string }>`
+    select id, participant_id, last4 from bank_accounts where id = ${action.bankId} limit 1`;
+  if (!bank[0]) return fail("Bank account not found.");
+  const app = await sql<{ id: string; name: string }>`select id, name from yono_apps where id = ${action.appId} limit 1`;
+  if (!app[0]) return fail("App not found.");
+  await sql`insert into bank_app_usage (id, bank_id, app_id, status, used_on, updated_by)
+    values (${crypto.randomUUID()}, ${action.bankId}, ${action.appId}, ${action.status},
+      ${action.status === "used" || action.status === "pending" ? new Date().toISOString().slice(0, 10) : null}, ${actor.userId})
+    on conflict (bank_id, app_id) do update set
+      status = excluded.status, used_on = excluded.used_on, updated_by = excluded.updated_by, updated_at = now()`;
+  await writeAudit(sql, actor.userId, "bank.app_status", "bank", action.bankId, `${app[0].name} · ${action.status} · ending ${bank[0].last4}`);
   return { ok: true as const };
 }
 
@@ -961,6 +1091,12 @@ async function exportBackup(sql: Sql, actor: Actor) {
     notes: string;
     sort_order: number;
   }>`select id, name, logo, bank_name, status, notes, sort_order from yono_apps order by sort_order`;
+  const bankUsage = await sql<{
+    bank_id: string;
+    app_id: string;
+    status: string;
+    used_on: string | null;
+  }>`select bank_id, app_id, status, used_on::text as used_on from bank_app_usage`;
   const usage = await sql<{
     participant_id: string;
     app_id: string;
@@ -972,7 +1108,7 @@ async function exportBackup(sql: Sql, actor: Actor) {
   return {
     ok: true as const,
     backup: {
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       participants: people.map((p) => ({
         id: p.id,
@@ -1009,6 +1145,7 @@ async function exportBackup(sql: Sql, actor: Actor) {
         usedOn: u.used_on,
         notes: u.notes,
       })),
+      bankUsage: bankUsage.map((u) => ({ bankId: u.bank_id, appId: u.app_id, status: u.status, usedOn: u.used_on })),
     },
   };
 }
@@ -1027,12 +1164,13 @@ async function importBackup(sql: Sql, actor: Actor, raw: string) {
     return fail("That file is not valid JSON.");
   }
   const root = asRecord(parsed);
-  if (!root || root.version !== 1) return fail("This backup version is not supported.");
+  if (!root || (root.version !== 1 && root.version !== 2)) return fail("This backup version is not supported.");
   const participants = Array.isArray(root.participants) ? root.participants : [];
   const banks = Array.isArray(root.banks) ? root.banks : [];
   const apps = Array.isArray(root.apps) ? root.apps : [];
   const usage = Array.isArray(root.usage) ? root.usage : [];
-  if (participants.length > 500 || banks.length > 2000 || usage.length > 40000) {
+  const bankUsage = Array.isArray(root.bankUsage) ? root.bankUsage : [];
+  if (participants.length > 500 || banks.length > 2000 || usage.length > 40000 || bankUsage.length > 80000) {
     return fail("Backup is larger than this desk allows.");
   }
   const skipped: string[] = [];
@@ -1138,6 +1276,20 @@ async function importBackup(sql: Sql, actor: Actor, raw: string) {
     }
   }
 
+  for (const item of bankUsage) {
+    const row = asRecord(item);
+    if (!row || typeof row.bankId !== "string" || typeof row.appId !== "string") continue;
+    if (!USAGE.includes(row.status as UsageStatus)) continue;
+    const bank = await sql<{ id: string }>`select id from bank_accounts where id = ${row.bankId} limit 1`;
+    const app = await sql<{ id: string }>`select id from yono_apps where id = ${row.appId} limit 1`;
+    if (!bank[0] || !app[0]) continue;
+    const usedOn = typeof row.usedOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.usedOn) ? row.usedOn : null;
+    await sql`insert into bank_app_usage (id, bank_id, app_id, status, used_on, updated_by)
+      values (${crypto.randomUUID()}, ${row.bankId}, ${row.appId}, ${String(row.status)}, ${usedOn}, ${actor.userId})
+      on conflict (bank_id, app_id) do update set status = excluded.status, used_on = excluded.used_on,
+        updated_by = excluded.updated_by, updated_at = now()`;
+  }
+
   await writeAudit(sql, actor.userId, "backup.import", "backup", null, `Restored ${people} people and ${accountCount} accounts`);
   return { ok: true as const, people, banks: accountCount, skipped };
 }
@@ -1148,7 +1300,10 @@ async function dispatchInner(userId: string, action: Action) {
 
   switch (action.type) {
     case "bootstrap": {
-      const mine = await mineFor(sql, actor.id);
+      const fullMine = await mineFor(sql, actor.id);
+      const mine: Mine = actor.role === "admin"
+        ? fullMine
+        : { used: 0, pending: 0, notEligible: 0, notUsed: 0, total: 0, banks: fullMine.banks, unread: fullMine.unread };
       const recent = actor.role === "admin"
         ? await sql<{
             id: string;
@@ -1160,7 +1315,7 @@ async function dispatchInner(userId: string, action: Action) {
             used_count: unknown;
             bank_count: unknown;
           }>`select id, full_name, mobile, status, is_adult, updated_at,
-              (select count(*) from app_usage u where u.participant_id = participants.id and u.status = 'used') as used_count,
+              (select count(*) from bank_app_usage bu join bank_accounts b on b.id = bu.bank_id where b.participant_id = participants.id and bu.status = 'used') as used_count,
               (select count(*) from bank_accounts b where b.participant_id = participants.id) as bank_count
             from participants order by updated_at desc limit 6`
         : [];
@@ -1171,10 +1326,8 @@ async function dispatchInner(userId: string, action: Action) {
         stats: actor.role === "admin"
           ? await adminStats(sql)
           : [
-              { label: "My accounts", value: mine.banks },
-              { label: "Apps used", value: mine.used },
-              { label: "Still open", value: mine.notUsed },
-              { label: "Unread", value: mine.unread },
+              { label: "Bank accounts", value: mine.banks },
+              { label: "Unread notifications", value: mine.unread },
             ],
         mine,
         recent: recent.map((p) => ({
@@ -1189,6 +1342,8 @@ async function dispatchInner(userId: string, action: Action) {
         })),
       };
     }
+    case "createManagedUser":
+      return createManagedUser(sql, actor, action);
     case "savePerson":
       return savePerson(sql, actor, action);
     case "erasePerson":
@@ -1203,6 +1358,9 @@ async function dispatchInner(userId: string, action: Action) {
         if (row.role === "admin" && num(admins[0]?.n) <= 1) return fail("Keep at least one manager.");
       }
       await sql`update participants set role = ${action.role}, updated_at = now() where id = ${row.id}`;
+      if (row.auth_user_id) {
+        await sql`update "user" set role = ${action.role === "admin" ? "admin" : "user"} where id = ${row.auth_user_id}`;
+      }
       await writeAudit(sql, actor.userId, "role.set", "participant", row.id, `Role set to ${action.role}`);
       return { ok: true as const };
     }
@@ -1226,6 +1384,8 @@ async function dispatchInner(userId: string, action: Action) {
       return saveApp(sql, actor, action);
     case "setUsage":
       return setUsage(sql, actor, action);
+    case "setBankUsage":
+      return setBankUsage(sql, actor, action);
     case "sendNotification":
       return sendNotification(sql, actor, action);
     case "listNotifications":

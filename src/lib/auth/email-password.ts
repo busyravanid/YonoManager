@@ -1,6 +1,6 @@
 /**
- * Local email/password sign-in for existing administrator-created accounts.
- * Public sign-up is disabled in `server.ts`; account provisioning is controlled
- * by the administrator and YONO_ADMIN_EMAILS bootstrap allowlist.
+ * Local Better Auth email/password sign-in for Admin-provisioned accounts.
+ * Public sign-up is disabled in `server.ts`; Admin creates credentials through
+ * the Better Auth Admin plugin after the YONO role check.
  */
 export const emailAndPasswordEnabled = true;

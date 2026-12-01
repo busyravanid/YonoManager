@@ -36,6 +36,7 @@ export const authClient = createAuthClient({
  * when deployed (injected per-app client).
  */
 export const authEnabled = import.meta.env.VITE_AUTH_ENABLED !== "false";
+export const grokAuthEnabled = import.meta.env.VITE_GROK_AUTH_ENABLED === "true";
 
 /** The upstream providers to render sign-in buttons for. */
 export { GROK_PROVIDERS };
