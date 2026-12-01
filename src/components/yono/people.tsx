@@ -16,7 +16,6 @@ type Directory = {
   isAdult: boolean;
   createdAt: string;
   usedCount: number;
-  pendingCount: number;
   appNames: string[];
   banks: { id: string; last4: string; ifsc: string; bankName: string; holderName: string; status: PersonStatus }[];
 };
@@ -40,7 +39,7 @@ export function PeopleScreen() {
     if (!needle || !people) return people ?? [];
     const digits = needle.replace(/\D/g, "");
     return people.filter((person) => {
-      const blob = [person.fullName, person.mobile, ...person.appNames, ...person.banks.flatMap((b) => [b.bankName, b.ifsc, b.holderName, b.last4])]
+      const blob = [person.loginId, person.fullName, person.mobile, ...person.appNames, ...person.banks.flatMap((b) => [b.bankName, b.ifsc, b.holderName, b.last4])]
         .join(" ")
         .toLowerCase();
       return blob.includes(needle) || (digits.length >= 4 && person.banks.some((b) => b.last4 === digits.slice(-4)));
@@ -56,7 +55,7 @@ export function PeopleScreen() {
         subtitle={me.role === "admin" ? "Everyone on your desk." : "Only your own record is visible."}
         action={me.role === "admin" ? <Button onClick={() => setOpen(true)}>Create user</Button> : null}
       />
-      <input className="field mb-4" placeholder="Filter by name, mobile, app/site, bank, IFSC, last 4" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="field mb-4" placeholder="Search by User ID, name, mobile, bank, IFSC, last 4" value={q} onChange={(e) => setQ(e.target.value)} />
       {!people ? <SkeletonStack /> : shown.length === 0 ? (
         <Empty title="No users yet" body="Create a login ID and password for each user. You can add their bank accounts after creating the profile." action={me.role === "admin" ? <Button onClick={() => setOpen(true)}>Create user</Button> : null} />
       ) : (
@@ -69,7 +68,7 @@ export function PeopleScreen() {
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="truncate font-semibold">{person.fullName}</span>
                     <Pill status={person.status}>{person.status === "active" ? "Active" : "Inactive"}</Pill>
-                    {!person.isAdult ? <Pill status="not_eligible">18+ missing</Pill> : null}
+                    {!person.isAdult ? <Pill status="inactive">18+ missing</Pill> : null}
                   </span>
                   <span className="mt-1 block text-sm text-muted">ID: {person.loginId || "Admin login"} · {person.mobile ? formatMobile(person.mobile) : "No mobile"} · {person.banks.length} accounts</span>
                   {person.appNames.length ? <span className="mt-1 block text-xs text-muted">Apps: {person.appNames.join(", ")}</span> : null}

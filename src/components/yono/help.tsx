@@ -20,7 +20,7 @@ const POINTS = [
   },
   {
     title: "65 apps",
-    body: "Rename any slot and upload a tiny logo. On a person's page, set Used, Not used, Pending, or Not eligible. Doing it twice updates the same row instead of creating a duplicate.",
+    body: "Rename any slot and upload a tiny logo. On each bank account, set each app to Used or Not used. Only the administrator can change these statuses.",
   },
   {
     title: "Alerts",

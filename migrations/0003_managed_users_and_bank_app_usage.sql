@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS bank_app_usage (
   id text PRIMARY KEY,
   bank_id text NOT NULL REFERENCES bank_accounts (id) ON DELETE CASCADE,
   app_id text NOT NULL REFERENCES yono_apps (id) ON DELETE CASCADE,
-  status text NOT NULL CHECK (status IN ('not_used', 'used', 'pending', 'not_eligible')),
+  status text NOT NULL CHECK (status IN ('not_used', 'used')),
   used_on date,
   updated_by text NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now(),

@@ -1,6 +1,6 @@
 export type Role = "admin" | "member";
 export type PersonStatus = "active" | "inactive";
-export type UsageStatus = "not_used" | "used" | "pending" | "not_eligible";
+export type UsageStatus = "not_used" | "used";
 
 export type Me = {
   id: string;
@@ -21,8 +21,6 @@ export type Me = {
 export type Stat = { label: string; value: number };
 export type Mine = {
   used: number;
-  pending: number;
-  notEligible: number;
   notUsed: number;
   total: number;
   banks: number;
@@ -66,7 +64,6 @@ export type AppTile = {
   notes: string;
   sortOrder: number;
   usedCount: number | null;
-  pendingCount: number | null;
   mineStatus: UsageStatus;
 };
 

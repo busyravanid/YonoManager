@@ -51,7 +51,7 @@ create table if not exists app_usage (
   id text primary key,
   participant_id text not null references participants (id) on delete cascade,
   app_id text not null references yono_apps (id) on delete cascade,
-  status text not null check (status in ('not_used', 'used', 'pending', 'not_eligible')),
+  status text not null check (status in ('not_used', 'used')),
   used_on date,
   notes text not null default '',
   updated_at timestamptz not null default now(),

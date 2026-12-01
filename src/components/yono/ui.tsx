@@ -33,8 +33,6 @@ export async function copyText(value: string, label: string) {
 const USAGE_LABEL: Record<UsageStatus, string> = {
   used: "Used",
   not_used: "Not used",
-  pending: "Pending",
-  not_eligible: "Not eligible",
 };
 
 export function usageLabel(status: UsageStatus) {
@@ -105,9 +103,7 @@ export function Pill({
   const dot =
     status === "active" || status === "used"
       ? "bg-primary"
-      : status === "pending"
-        ? "bg-gold"
-        : status === "inactive" || status === "not_eligible"
+      : status === "inactive"
           ? "bg-danger"
           : "bg-muted";
   return (

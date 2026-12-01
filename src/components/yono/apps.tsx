@@ -53,7 +53,7 @@ export function AppsScreen() {
                 </div>
                 <p className="text-sm text-muted">{app.bankName || "Bank not set"}</p>
                 {admin && app.usedCount !== null ? (
-                  <p className="mt-1 text-sm">{app.usedCount} used · {app.pendingCount} pending</p>
+                  <p className="mt-1 text-sm">{app.usedCount} used</p>
                 ) : (
                   <p className="mt-1 text-sm">Your status: {app.mineStatus.replaceAll("_", " ")}</p>
                 )}

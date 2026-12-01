@@ -74,7 +74,7 @@ export function PersonScreen({ id }: { id: string }) {
       />
       <div className="mb-4 flex flex-wrap gap-2">
         <Pill status={person.status}>{person.status === "active" ? "Active" : "Inactive"}</Pill>
-        <Pill status={person.isAdult ? "used" : "not_eligible"}>{person.isAdult ? "18+" : "18+ not marked"}</Pill>
+        <Pill status={person.isAdult ? "used" : "inactive"}>{person.isAdult ? "18+" : "18+ not marked"}</Pill>
       </div>
       {person.notes ? <p className="card mb-4 px-4 py-3 text-sm">{person.notes}</p> : null}
 
@@ -133,9 +133,11 @@ export function PersonScreen({ id }: { id: string }) {
                     </div>
                   </div>
                 ) : null}
-                <div className="mt-3">
-                  <Button variant="ghost" onClick={() => setUsageBank(bank)}>Set app status</Button>
-                </div>
+                {admin ? (
+                  <div className="mt-3">
+                    <Button variant="ghost" onClick={() => setUsageBank(bank)}>Set app status</Button>
+                  </div>
+                ) : null}
                 {bank.history.length ? (
                   <ul className="mt-3 space-y-1 text-xs text-muted">
                     {bank.history.map((item, index) => <li key={`${item.createdAt}-${index}`}>{when(item.createdAt, true)} · {item.detail}</li>)}
@@ -245,8 +247,6 @@ function BankUsageForm({
             <select className="field" value={status} onChange={(e) => setStatus(e.target.value as UsageStatus)}>
               <option value="not_used">Not used</option>
               <option value="used">Used</option>
-              <option value="pending">Pending</option>
-              <option value="not_eligible">Not eligible</option>
             </select>
           </Field>
           <Button type="submit" disabled={busy || !appId} className="w-full">{busy ? "Saving…" : "Save status"}</Button>

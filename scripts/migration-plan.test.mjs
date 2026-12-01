@@ -56,17 +56,16 @@ test("non-.sql entries are dropped (readdir also yields the auth/ directory)", (
   assert.deepEqual(pendingMigrations(["auth", "README.md"], []), []);
 });
 
-test("root SQL migrations are included and auth schema source is retained", () => {
+test("the auth schema ships outside the globbed directory", () => {
   const migrationsDir = join(projectRoot(), "migrations");
-  const entries = readdirSync(migrationsDir);
-  const expected = [
-    "0001_auth.sql",
-    "0002_yono.sql",
-    "0003_managed_users_and_bank_app_usage.sql",
-  ];
   assert.deepEqual(
-    pendingMigrations(entries, []),
-    expected.map((name) => ({ name, path: name })),
+    pendingMigrations(readdirSync(migrationsDir), []).map(({ name }) => name),
+    [
+      "0001_auth.sql",
+      "0002_yono.sql",
+      "0003_managed_users_and_bank_app_usage.sql",
+      "0004_two_usage_statuses.sql",
+    ],
   );
   assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));
 });

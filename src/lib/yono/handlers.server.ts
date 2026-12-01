@@ -40,7 +40,7 @@ type PRow = {
 
 type Actor = Me & { userId: string };
 
-const USAGE: UsageStatus[] = ["not_used", "used", "pending", "not_eligible"];
+const USAGE: UsageStatus[] = ["not_used", "used"];
 
 function fail(error: string, duplicateParticipantId?: string) {
   return duplicateParticipantId
@@ -209,28 +209,20 @@ function assertAdmin(actor: Actor) {
 async function mineFor(sql: Sql, participantId: string): Promise<Mine> {
   const rows = await sql<{
     used: unknown;
-    pending: unknown;
-    ineligible: unknown;
     banks: unknown;
     unread: unknown;
     total: unknown;
   }>`select
       (select count(*) from app_usage where participant_id = ${participantId} and status = 'used') as used,
-      (select count(*) from app_usage where participant_id = ${participantId} and status = 'pending') as pending,
-      (select count(*) from app_usage where participant_id = ${participantId} and status = 'not_eligible') as ineligible,
       (select count(*) from bank_accounts where participant_id = ${participantId}) as banks,
       (select count(*) from notification_receipts where participant_id = ${participantId} and read_at is null) as unread,
       (select count(*) from yono_apps) as total`;
   const row = rows[0];
   const used = num(row?.used);
-  const pending = num(row?.pending);
-  const notEligible = num(row?.ineligible);
   const total = num(row?.total);
   return {
     used,
-    pending,
-    notEligible,
-    notUsed: Math.max(0, total - used - pending - notEligible),
+    notUsed: Math.max(0, total - used),
     total,
     banks: num(row?.banks),
     unread: num(row?.unread),
@@ -487,7 +479,7 @@ async function search(sql: Sql, actor: Actor, action: Extract<Action, { type: "s
     updatedAt: iso(p.updated_at) ?? "",
     usedCount: num(p.used_count),
     bankCount: num(p.bank_count),
-    banks: (p.bank_details ?? []).map((bank) => ({ ...bank, status: (bank.status === "inactive" ? "inactive" : "active") as PersonStatus })),
+    banks: (p.bank_details ?? []).map((b) => ({ ...b, status: (b.status === "inactive" ? "inactive" : "active") as import("./types").PersonStatus })),
   }));
 
   return {
@@ -526,11 +518,9 @@ async function listPeople(sql: Sql, actor: Actor) {
     updated_at: string | Date;
     created_at: string | Date;
     used_count: unknown;
-    pending_count: unknown;
     app_names: string[] | null;
   }>`select id, login_id, full_name, mobile, status, is_adult, updated_at, created_at,
       (select count(*) from bank_app_usage bu join bank_accounts b on b.id = bu.bank_id where b.participant_id = participants.id and bu.status = 'used') as used_count,
-      (select count(*) from bank_app_usage bu join bank_accounts b on b.id = bu.bank_id where b.participant_id = participants.id and bu.status = 'pending') as pending_count,
       (select array_agg(distinct app_name) from (
         select a.name as app_name from app_usage u join yono_apps a on a.id = u.app_id where u.participant_id = participants.id
         union
@@ -564,7 +554,6 @@ async function listPeople(sql: Sql, actor: Actor) {
       updatedAt: iso(p.updated_at) ?? "",
       createdAt: iso(p.created_at) ?? "",
       usedCount: num(p.used_count),
-      pendingCount: num(p.pending_count),
       appNames: p.app_names ?? [],
       banks: (admin ? banks : [])
         .filter((b) => b.participant_id === p.id)
@@ -836,7 +825,6 @@ function mapApp(row: {
   notes: string | null;
   sort_order: number | string;
   used_count: unknown;
-  pending_count: unknown;
   mine_status: string | null;
 }, admin: boolean): AppTile {
   return {
@@ -848,7 +836,6 @@ function mapApp(row: {
     notes: row.notes ?? "",
     sortOrder: num(row.sort_order),
     usedCount: admin ? num(row.used_count) : null,
-    pendingCount: admin ? num(row.pending_count) : null,
     mineStatus: USAGE.includes(row.mine_status as UsageStatus)
       ? (row.mine_status as UsageStatus)
       : "not_used",
@@ -867,11 +854,9 @@ async function listApps(sql: Sql, actor: Actor) {
     notes: string | null;
     sort_order: number;
     used_count: unknown;
-    pending_count: unknown;
     mine_status: string | null;
   }>`select a.id, a.name, a.logo, a.bank_name, a.status, a.notes, a.sort_order,
       (select count(*) from bank_app_usage u where u.app_id = a.id and u.status = 'used') as used_count,
-      (select count(*) from bank_app_usage u where u.app_id = a.id and u.status = 'pending') as pending_count,
       (select u.status from app_usage u where u.app_id = a.id and u.participant_id = ${actor.id} limit 1) as mine_status
     from yono_apps a
     order by a.sort_order`;
@@ -913,7 +898,7 @@ async function setBankUsage(sql: Sql, actor: Actor, action: Extract<Action, { ty
   if (!app[0]) return fail("App not found.");
   await sql`insert into bank_app_usage (id, bank_id, app_id, status, used_on, updated_by)
     values (${crypto.randomUUID()}, ${action.bankId}, ${action.appId}, ${action.status},
-      ${action.status === "used" || action.status === "pending" ? new Date().toISOString().slice(0, 10) : null}, ${actor.userId})
+      ${action.status === "used" ? new Date().toISOString().slice(0, 10) : null}, ${actor.userId})
     on conflict (bank_id, app_id) do update set
       status = excluded.status, used_on = excluded.used_on, updated_by = excluded.updated_by, updated_at = now()`;
   await writeAudit(sql, actor.userId, "bank.app_status", "bank", action.bankId, `${app[0].name} · ${action.status} · ending ${bank[0].last4}`);
@@ -930,7 +915,7 @@ async function setUsage(sql: Sql, actor: Actor, action: Extract<Action, { type: 
     where participant_id = ${person.id} and app_id = ${action.appId} limit 1`;
   const banks = await sql<{ n: unknown }>`select count(*)::int as n from bank_accounts where participant_id = ${person.id}`;
   let usedOn: string | null = null;
-  if (action.status === "used" || action.status === "pending") {
+  if (action.status === "used") {
     usedOn = /^\d{4}-\d{2}-\d{2}$/.test(action.usedOn)
       ? action.usedOn
       : new Date().toISOString().slice(0, 10);
@@ -1303,7 +1288,7 @@ async function dispatchInner(userId: string, action: Action) {
       const fullMine = await mineFor(sql, actor.id);
       const mine: Mine = actor.role === "admin"
         ? fullMine
-        : { used: 0, pending: 0, notEligible: 0, notUsed: 0, total: 0, banks: fullMine.banks, unread: fullMine.unread };
+        : { used: 0, notUsed: 0, total: 0, banks: fullMine.banks, unread: fullMine.unread };
       const recent = actor.role === "admin"
         ? await sql<{
             id: string;

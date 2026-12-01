@@ -142,8 +142,6 @@ export function HomeScreen() {
               <option value="">Any usage</option>
               <option value="not_used">Not used</option>
               <option value="used">Used</option>
-              <option value="pending">Pending</option>
-              <option value="not_eligible">Not eligible</option>
             </select>
             <input className="field" type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Registered from" />
             <input className="field" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Registered to" />
@@ -217,7 +215,7 @@ export function HomeScreen() {
                 <Link to="/people" className="text-sm font-semibold text-primary">Open</Link>
               )}
             </div>
-            <p className="mt-1 text-sm text-muted">{mine.used} used · {mine.pending} pending · {mine.notUsed} still open · {mine.notEligible} not eligible</p>
+            <p className="mt-1 text-sm text-muted">{mine.used} used · {mine.notUsed} not used</p>
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-2">
               <div className="h-full bg-primary" style={{ width: `${mine.total ? Math.round((mine.used / mine.total) * 100) : 0}%` }} />
             </div>
