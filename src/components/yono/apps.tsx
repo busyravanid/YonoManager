@@ -1,18 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
-import { getRouteApi } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { run } from "@/lib/yono/api";
 import type { AppTile, Err } from "@/lib/yono/types";
 import { useYono } from "./store";
 import { Button, Field, Mark, Modal, PageHeader, Pill, SkeletonStack } from "./ui";
 
-const routeApi = getRouteApi("/_app/apps");
-
 export function AppsScreen() {
   const { me } = useYono();
-  const search = routeApi.useSearch();
   const [apps, setApps] = useState<AppTile[] | null>(null);
-  const [q, setQ] = useState(search.q);
   const [editing, setEditing] = useState<AppTile | null>(null);
 
   const load = () => {
@@ -22,14 +17,8 @@ export function AppsScreen() {
     });
   };
   useEffect(load, []);
-  useEffect(() => setQ(search.q), [search.q]);
 
-  const shown = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    if (!apps) return [];
-    if (!needle) return apps;
-    return apps.filter((app) => `${app.name} ${app.bankName}`.toLowerCase().includes(needle));
-  }, [apps, q]);
+  const shown = apps ?? [];
 
   if (!me) return null;
   const admin = me.role === "admin";
@@ -40,7 +29,6 @@ export function AppsScreen() {
         title="YONO apps"
         subtitle={admin ? "65 slots. Rename any app and add a tiny logo. Usage is tracked on each person." : "Your manager updates which apps are used. You only see your own status."}
       />
-      <input className="field mb-4" placeholder="Search apps" value={q} onChange={(e) => setQ(e.target.value)} />
       {!apps ? <SkeletonStack /> : (
         <div className="grid gap-3 sm:grid-cols-2">
           {shown.map((app) => (

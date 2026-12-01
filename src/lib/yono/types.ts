@@ -53,6 +53,7 @@ export type BankCard = {
   updatedAt: string;
   history: { action: string; detail: string; createdAt: string }[];
   appUsage: { appId: string; appName: string; status: UsageStatus; usedOn: string | null }[];
+  appLogos?: { appId: string; appName: string; logo: string | null }[];
 };
 
 export type AppTile = {
@@ -138,6 +139,7 @@ export type Action =
       notes: string;
       logo: string | null;
     }
+  | { type: "setBankLogos"; bankId: string; appIds: string[] }
   | {
       type: "setBankUsage";
       bankId: string;

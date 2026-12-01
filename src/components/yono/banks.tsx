@@ -1,18 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Copy, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { run } from "@/lib/yono/api";
 import { maskAccount } from "@/lib/yono/format";
-import type { BankCard, Err } from "@/lib/yono/types";
+import type { AppTile, BankCard, Err } from "@/lib/yono/types";
 import { useYono } from "./store";
-import { Button, copyText, Empty, PageHeader, Pill, SkeletonStack, when } from "./ui";
+import { Button, copyText, Empty, Modal, PageHeader, Pill, SkeletonStack, when } from "./ui";
 
 export function BanksScreen() {
   const { me, refresh } = useYono();
   const [banks, setBanks] = useState<BankCard[] | null>(null);
   const [breakdown, setBreakdown] = useState<{ bankName: string; count: number }[]>([]);
-  const [q, setQ] = useState("");
+  const [apps, setApps] = useState<AppTile[]>([]);
+  const [logoBank, setLogoBank] = useState<BankCard | null>(null);
 
   useEffect(() => {
     void run<{ ok: true; banks: BankCard[]; breakdown: { bankName: string; count: number }[] } | Err>({ type: "listBanks" }).then((res) => {
@@ -20,18 +21,10 @@ export function BanksScreen() {
       setBanks(res.banks);
       setBreakdown(res.breakdown);
     });
+    if (me?.role === "admin") void run<{ ok: true; apps: AppTile[] } | Err>({ type: "listApps" }).then((res) => { if (res.ok) setApps(res.apps); });
   }, []);
 
-  const shown = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    if (!banks) return [];
-    if (!needle) return banks;
-    const digits = needle.replace(/\D/g, "");
-    return banks.filter((bank) =>
-      [bank.personName, bank.personMobile ?? "", bank.bankName, bank.ifsc, bank.holderName, bank.last4].join(" ").toLowerCase().includes(needle)
-      || (digits.length >= 4 && bank.last4 === digits.slice(-4)),
-    );
-  }, [banks, q]);
+  const shown = banks ?? [];
 
   const max = breakdown[0]?.count ?? 1;
 
@@ -48,7 +41,6 @@ export function BanksScreen() {
           ))}
         </div>
       ) : null}
-      <input className="field mb-4" placeholder="Filter accounts" value={q} onChange={(e) => setQ(e.target.value)} />
       {!banks ? <SkeletonStack /> : shown.length === 0 ? (
         <Empty title="No accounts" body="Open a person and add the account they shared with you." />
       ) : (
@@ -58,10 +50,11 @@ export function BanksScreen() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <Link to="/people/$id" params={{ id: bank.participantId }} className="text-sm font-semibold text-primary">{bank.personName}</Link>
-                  <h2 className="text-lg font-semibold">{bank.bankName}</h2>
+                  <div className="flex items-center gap-3"><h2 className="text-lg font-semibold">{bank.bankName}</h2>{me?.role === "admin" ? <button type="button" className="text-sm font-bold text-primary" onClick={() => setLogoBank(bank)}>ADD ANOTHER LOGO</button> : null}</div>
                 </div>
                 <Pill status={bank.status}>{bank.status === "active" ? "Active" : "Inactive"}</Pill>
               </div>
+              {bank.appLogos?.length ? <div className="mt-3 flex flex-wrap gap-2">{bank.appLogos.map((item) => item.logo ? <img key={item.appId} src={item.logo} alt={item.appName} title={item.appName} className="size-12 rounded-xl object-contain" /> : <span key={item.appId} className="rounded-lg bg-surface-2 px-2 py-1 text-xs">{item.appName}</span>)}</div> : null}
               <p className="mt-2 text-xl tabular-nums">{maskAccount(bank.last4)}</p>
               <p className="mt-1 text-sm">{bank.holderName} · {bank.ifsc}</p>
               {bank.personMobile ? <p className="mt-1 text-xs text-muted">Contact: {bank.personMobile}</p> : null}
@@ -80,6 +73,32 @@ export function BanksScreen() {
           ))}
         </div>
       )}
+      <BankLogoPicker bank={logoBank} apps={apps} onClose={() => setLogoBank(null)} onSaved={() => {
+        setLogoBank(null);
+        void run<{ ok: true; banks: BankCard[]; breakdown: { bankName: string; count: number }[] } | Err>({ type: "listBanks" }).then((res) => { if (res.ok) { setBanks(res.banks); setBreakdown(res.breakdown); } });
+      }} />
     </div>
   );
+}
+
+function BankLogoPicker({ bank, apps, onClose, onSaved }: { bank: BankCard | null; apps: AppTile[]; onClose: () => void; onSaved: () => void }) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setSelected(bank?.appLogos?.map((item) => item.appId) ?? []); }, [bank]);
+  return <Modal open={Boolean(bank)} title="Add another logo" onClose={onClose}>
+    {bank ? <form className="space-y-3" onSubmit={(event) => {
+      event.preventDefault(); setBusy(true);
+      void run<{ ok: true } | Err>({ type: "setBankLogos", bankId: bank.id, appIds: selected }).then((res) => {
+        setBusy(false); if (!res.ok) { toast.error(res.error); return; } toast.success("Logos updated"); onSaved();
+      }).catch(() => setBusy(false));
+    }}>
+      <p className="text-sm text-muted">Select the logos to show on this bank account.</p>
+      <div className="grid grid-cols-2 gap-2">{apps.filter((app) => Boolean(app.logo)).map((app) => <label key={app.id} className="flex items-center gap-2 rounded-xl border border-line p-2">
+        <input type="checkbox" checked={selected.includes(app.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, app.id] : current.filter((id) => id !== app.id))} />
+        {app.logo ? <img src={app.logo} alt="" className="size-9 rounded-lg object-contain" /> : <span className="size-9 rounded-lg bg-surface-2" />}
+        <span className="min-w-0 text-sm">{app.name}</span>
+      </label>)}</div>
+      <Button type="submit" disabled={busy} className="w-full">{busy ? "Saving…" : "Save logos"}</Button>
+    </form> : null}
+  </Modal>;
 }

@@ -17,6 +17,7 @@ export function PersonScreen({ id }: { id: string }) {
   const [apps, setApps] = useState<UsageTile[]>([]);
   const [bankCount, setBankCount] = useState(0);
   const [usageBank, setUsageBank] = useState<BankCard | null>(null);
+  const [logoBank, setLogoBank] = useState<BankCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState(false);
   const [bankOpen, setBankOpen] = useState(false);
@@ -96,6 +97,7 @@ export function PersonScreen({ id }: { id: string }) {
                 </div>
                 <p className="mt-3 text-xl"><AccountMask last4={bank.last4} /></p>
                 {revealed?.id === bank.id ? <p className="mt-1 font-semibold tabular-nums tracking-wide">{groupAccount(revealed.number)}</p> : null}
+                {bank.appLogos?.length ? <div className="mt-3 flex flex-wrap gap-2">{bank.appLogos.map((item) => item.logo ? <img key={item.appId} src={item.logo} alt={item.appName} title={item.appName} className="size-12 rounded-xl object-contain" /> : <span key={item.appId} className="rounded-lg bg-surface-2 px-2 py-1 text-xs">{item.appName}</span>)}</div> : null}
                 <p className="mt-2 text-sm">{bank.holderName}</p>
                 <p className="text-sm text-muted">{bank.ifsc}</p>
                 <p className="mt-2 text-xs text-muted">Added {when(bank.createdAt, true)} · Updated {when(bank.updatedAt, true)}</p>
@@ -136,6 +138,7 @@ export function PersonScreen({ id }: { id: string }) {
                 {admin ? (
                   <div className="mt-3">
                     <Button variant="ghost" onClick={() => setUsageBank(bank)}>Set app status</Button>
+                  <Button variant="ghost" onClick={() => setLogoBank(bank)}>Add another logo</Button>
                   </div>
                 ) : null}
                 {bank.history.length ? (
@@ -177,6 +180,7 @@ export function PersonScreen({ id }: { id: string }) {
         </div>
       ) : null}
 
+      <BankLogoForm bank={logoBank} apps={apps} onClose={() => setLogoBank(null)} onSaved={() => { setLogoBank(null); load(); }} />
       <BankUsageForm
         bank={usageBank}
         apps={apps}
@@ -197,6 +201,33 @@ export function PersonScreen({ id }: { id: string }) {
         onSaved={() => { setBankOpen(false); load(); void refresh(); }}
       />
     </div>
+  );
+}
+
+function BankLogoForm({ bank, apps, onClose, onSaved }: { bank: BankCard | null; apps: UsageTile[]; onClose: () => void; onSaved: () => void }) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setSelected(bank?.appLogos?.map((item) => item.appId) ?? []); }, [bank]);
+  return (
+    <Modal open={Boolean(bank)} title="Add another logo" onClose={onClose}>
+      {bank ? <form className="space-y-3" onSubmit={(event) => {
+        event.preventDefault(); setBusy(true);
+        void run<{ ok: true } | Err>({ type: "setBankLogos", bankId: bank.id, appIds: selected }).then((res) => {
+          setBusy(false); if (!res.ok) { toast.error(res.error); return; }
+          toast.success("Logos updated"); onSaved();
+        }).catch(() => setBusy(false));
+      }}>
+        <p className="text-sm text-muted">Select the app logos to show on this bank account.</p>
+        <div className="grid grid-cols-2 gap-2">
+          {apps.filter((app) => Boolean(app.logo)).map((app) => <label key={app.id} className="flex items-center gap-2 rounded-xl border border-line p-2">
+            <input type="checkbox" checked={selected.includes(app.id)} onChange={(event) => setSelected((current) => event.target.checked ? [...current, app.id] : current.filter((id) => id !== app.id))} />
+            {app.logo ? <img src={app.logo} alt="" className="size-9 rounded-lg object-contain" /> : <span className="size-9 rounded-lg bg-surface-2" />}
+            <span className="min-w-0 text-sm">{app.name}</span>
+          </label>)}
+        </div>
+        <Button type="submit" disabled={busy} className="w-full">{busy ? "Saving…" : "Save logos"}</Button>
+      </form> : null}
+    </Modal>
   );
 }
 

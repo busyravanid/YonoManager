@@ -621,6 +621,11 @@ async function getPerson(sql: Sql, actor: Actor, id: string) {
     from bank_app_usage u join yono_apps a on a.id = u.app_id
     where u.bank_id in (select id from bank_accounts where participant_id = ${row.id})
     order by a.sort_order`;
+  const bankLogos = await sql<{ bank_id: string; app_id: string; app_name: string; logo: string | null }>`
+    select l.bank_id, a.id as app_id, a.name as app_name, a.logo
+    from bank_app_logos l join yono_apps a on a.id = l.app_id
+    where l.bank_id in (select id from bank_accounts where participant_id = ${row.id})
+    order by a.sort_order`;
   const cards: BankCard[] = banks.map((b) => ({
     id: b.id,
     participantId: row.id,
@@ -644,6 +649,7 @@ async function getPerson(sql: Sql, actor: Actor, id: string) {
         status: USAGE.includes(u.status as UsageStatus) ? (u.status as UsageStatus) : "not_used",
         usedOn: u.used_on,
       })),
+    appLogos: bankLogos.filter((l) => l.bank_id === b.id).map((l) => ({ appId: l.app_id, appName: l.app_name, logo: l.logo })),
   }));
   const tiles: UsageTile[] = apps.map((a) => ({
     id: a.id,
@@ -787,6 +793,11 @@ async function listBanks(sql: Sql, actor: Actor) {
     where (${admin} or p.auth_user_id = ${actor.userId})
     order by b.updated_at desc
     limit 300`;
+  const bankLogos = await sql<{ bank_id: string; app_id: string; app_name: string; logo: string | null }>`
+    select l.bank_id, a.id as app_id, a.name as app_name, a.logo
+    from bank_app_logos l join yono_apps a on a.id = l.app_id
+    where l.bank_id in (select b.id from bank_accounts b join participants p on p.id = b.participant_id where (${admin} or p.auth_user_id = ${actor.userId}))
+    order by a.sort_order`;
   const breakdown = await sql<{ bank_name: string; n: unknown }>`
     select b.bank_name, count(*) as n
     from bank_accounts b
@@ -811,6 +822,7 @@ async function listBanks(sql: Sql, actor: Actor) {
       updatedAt: iso(b.updated_at) ?? "",
       history: [],
       appUsage: [],
+      appLogos: bankLogos.filter((l) => l.bank_id === b.id).map((l) => ({ appId: l.app_id, appName: l.app_name, logo: l.logo })),
     })),
     breakdown: breakdown.map((b) => ({ bankName: b.bank_name, count: num(b.n) })),
   };
@@ -885,6 +897,22 @@ async function saveApp(sql: Sql, actor: Actor, action: Extract<Action, { type: "
     returning id`;
   if (!updated[0]) return fail("App not found.");
   await writeAudit(sql, actor.userId, "app.update", "app", action.id, `Renamed slot to ${name}`);
+  return { ok: true as const };
+}
+
+async function setBankLogos(sql: Sql, actor: Actor, action: Extract<Action, { type: "setBankLogos" }>) {
+  assertAdmin(actor);
+  const bank = await sql<{ id: string }>`select id from bank_accounts where id = ${action.bankId} limit 1`;
+  if (!bank[0]) return fail("Bank account not found.");
+  const appIds = [...new Set(action.appIds)].slice(0, 65);
+  if (appIds.length) {
+    const valid = await sql<{ id: string }>`select id from yono_apps where id = any(${appIds})`;
+    if (valid.length !== appIds.length) return fail("One or more apps were not found.");
+  }
+  await sql`delete from bank_app_logos where bank_id = ${action.bankId}`;
+  for (const appId of appIds) {
+    await sql`insert into bank_app_logos (bank_id, app_id) values (${action.bankId}, ${appId}) on conflict do nothing`;
+  }
   return { ok: true as const };
 }
 
@@ -1371,6 +1399,8 @@ async function dispatchInner(userId: string, action: Action) {
       return setUsage(sql, actor, action);
     case "setBankUsage":
       return setBankUsage(sql, actor, action);
+    case "setBankLogos":
+      return setBankLogos(sql, actor, action);
     case "sendNotification":
       return sendNotification(sql, actor, action);
     case "listNotifications":

@@ -19,6 +19,7 @@ const TYPES = new Set<Action["type"]>([
   "saveApp",
   "setUsage",
   "setBankUsage",
+  "setBankLogos",
   "sendNotification",
   "listNotifications",
   "markRead",
