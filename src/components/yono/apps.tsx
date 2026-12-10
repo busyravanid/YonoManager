@@ -9,6 +9,7 @@ export function AppsScreen() {
   const { me } = useYono();
   const [apps, setApps] = useState<AppTile[] | null>(null);
   const [editing, setEditing] = useState<AppTile | null>(null);
+  const [query, setQuery] = useState("");
 
   const load = () => {
     void run<{ ok: true; apps: AppTile[] } | Err>({ type: "listApps" }).then((res) => {
@@ -18,7 +19,13 @@ export function AppsScreen() {
   };
   useEffect(load, []);
 
-  const shown = apps ?? [];
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const shown = (apps ?? []).filter((app) => {
+    if (!normalizedQuery) return true;
+    return [app.name, app.bankName, app.notes].some((value) =>
+      value.toLocaleLowerCase().includes(normalizedQuery),
+    );
+  });
 
   if (!me) return null;
   const admin = me.role === "admin";
@@ -30,6 +37,21 @@ export function AppsScreen() {
         subtitle={admin ? "65 slots. Rename any app and add a tiny logo. Usage is tracked on each person." : "Your manager updates which apps are used. You only see your own status."}
       />
       {!apps ? <SkeletonStack /> : (
+        <>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <input
+              className="field min-w-0 flex-1"
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search app name, bank, or notes…"
+              aria-label="Search apps"
+            />
+            <span className="text-sm text-muted tabular-nums">{shown.length} of {apps.length}</span>
+          </div>
+          {shown.length === 0 ? (
+            <div className="card px-4 py-8 text-center text-sm text-muted">No apps match “{query}”.</div>
+          ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {shown.map((app) => (
             <article key={app.id} className="card flex gap-3 px-4 py-4">
@@ -51,6 +73,8 @@ export function AppsScreen() {
             </article>
           ))}
         </div>
+          )}
+        </>
       )}
       <AppForm app={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />
     </div>
