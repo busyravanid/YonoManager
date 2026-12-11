@@ -13,6 +13,9 @@ export function BanksScreen() {
   const [banks, setBanks] = useState<BankCard[] | null>(null);
   const [breakdown, setBreakdown] = useState<{ bankName: string; count: number }[]>([]);
   const [apps, setApps] = useState<AppTile[]>([]);
+  const [appsLoaded, setAppsLoaded] = useState(false);
+  const [appQuery, setAppQuery] = useState("");
+  const [selectedAppId, setSelectedAppId] = useState("");
   const [logoBank, setLogoBank] = useState<BankCard | null>(null);
 
   useEffect(() => {
@@ -21,17 +24,89 @@ export function BanksScreen() {
       setBanks(res.banks);
       setBreakdown(res.breakdown);
     });
-    if (me?.role === "admin") void run<{ ok: true; apps: AppTile[] } | Err>({ type: "listApps" }).then((res) => { if (res.ok) setApps(res.apps); });
+    if (me?.role === "admin") void run<{ ok: true; apps: AppTile[] } | Err>({ type: "listApps" }).then((res) => {
+      if (res.ok) setApps(res.apps);
+      else toast.error(res.error);
+      setAppsLoaded(true);
+    }).catch(() => setAppsLoaded(true));
   }, []);
 
   const shown = banks ?? [];
+  const normalizedQuery = normalizeAppName(appQuery);
+  const matchingApps = normalizedQuery
+    ? apps.filter((app) => normalizeAppName(app.name).includes(normalizedQuery))
+    : apps;
+  const typedApp = normalizedQuery && matchingApps.length === 1 ? matchingApps[0] : null;
+  const selectedApp = apps.find((app) => app.id === selectedAppId) ?? typedApp;
+  const filteredBanks = selectedApp
+    ? shown.filter((bank) => !bank.appLogos?.some((item) => item.appId === selectedApp.id))
+    : shown;
+
+  const chooseApp = (app: AppTile) => {
+    if (selectedApp?.id === app.id) {
+      setSelectedAppId("");
+      setAppQuery("");
+      return;
+    }
+    setSelectedAppId(app.id);
+    setAppQuery(app.name);
+  };
 
   const max = breakdown[0]?.count ?? 1;
 
   return (
     <div>
       <PageHeader title="Bank accounts" subtitle={me?.role === "admin" ? "Masked by default. Revealing a full number writes an audit line." : "Bank details are masked. Only the administrator can reveal or manage accounts."} />
-      {breakdown.length ? (
+      {me?.role === "admin" ? (
+        <section className="card mb-4 space-y-3 p-4" aria-label="Find accounts missing an app logo">
+          <div>
+            <h2 className="font-semibold">Find accounts without an app logo</h2>
+            <p className="mt-1 text-sm text-muted">Search an app name or pick its logo. Accounts already showing that logo will be hidden.</p>
+          </div>
+          <div className="flex gap-2">
+            <input
+              className="field min-w-0 flex-1"
+              type="search"
+              placeholder="Search apps, e.g. Spin 777"
+              value={appQuery}
+              onChange={(event) => { setAppQuery(event.target.value); setSelectedAppId(""); }}
+              aria-label="Search apps by name"
+            />
+            {appQuery ? <Button variant="ghost" onClick={() => { setAppQuery(""); setSelectedAppId(""); }}>Clear</Button> : null}
+          </div>
+          {appsLoaded && matchingApps.length === 0 ? (
+            <p className="text-sm text-muted">No matching app. Check the spelling or try another name.</p>
+          ) : !appsLoaded ? (
+            <p className="text-sm text-muted">Loading app logos…</p>
+          ) : (
+            <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Choose an app logo">
+              {matchingApps.map((app) => {
+                const active = selectedApp?.id === app.id;
+                return (
+                  <button
+                    key={app.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => chooseApp(app)}
+                    className={`flex shrink-0 items-center gap-2 rounded-xl border px-2.5 py-2 text-sm transition ${active ? "border-primary bg-primary/10 text-primary" : "border-line bg-white hover:bg-surface-2"}`}
+                  >
+                    {app.logo ? <img src={app.logo} alt="" className="size-8 rounded-lg object-contain" /> : <span className="grid size-8 place-items-center rounded-lg bg-surface-2 text-xs font-bold">{app.name.slice(0, 1)}</span>}
+                    <span>{app.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {selectedApp ? (
+            <p className="text-sm font-medium text-primary" aria-live="polite">
+              {filteredBanks.length} {filteredBanks.length === 1 ? "account" : "accounts"} without the {selectedApp.name} logo
+            </p>
+          ) : normalizedQuery && matchingApps.length > 1 ? (
+            <p className="text-sm text-muted">Choose the matching app logo to filter accounts.</p>
+          ) : null}
+        </section>
+      ) : null}
+      {!selectedApp && breakdown.length ? (
         <div className="card mb-4 space-y-3 p-4">
           {breakdown.map((row) => (
             <div key={row.bankName}>
@@ -43,9 +118,11 @@ export function BanksScreen() {
       ) : null}
       {!banks ? <SkeletonStack /> : shown.length === 0 ? (
         <Empty title="No accounts" body="Open a person and add the account they shared with you." />
+      ) : filteredBanks.length === 0 ? (
+        <Empty title={`Every account has the ${selectedApp?.name} logo`} body="Choose another app logo or clear the search to see all accounts." />
       ) : (
         <div className="grid gap-3">
-          {shown.map((bank) => (
+          {filteredBanks.map((bank) => (
             <article key={bank.id} className="card px-4 py-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -101,4 +178,8 @@ function BankLogoPicker({ bank, apps, onClose, onSaved }: { bank: BankCard | nul
       <Button type="submit" disabled={busy} className="w-full">{busy ? "Saving…" : "Save logos"}</Button>
     </form> : null}
   </Modal>;
+}
+
+function normalizeAppName(value: string) {
+  return value.toLocaleLowerCase().replace(/[^a-z0-9]/g, "");
 }
